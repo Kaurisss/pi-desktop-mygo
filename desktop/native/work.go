@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"minicode.desktop/internal/content"
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/content"
+	"pi.desktop/internal/model"
 )
 
 var workTabs = []struct{ Label, Icon string }{{"改动", "FileDiff"}, {"文件", "Files"}, {"终端", "Terminal"}, {"任务", "ListTodo"}}

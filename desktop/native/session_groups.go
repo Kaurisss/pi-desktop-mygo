@@ -5,7 +5,7 @@ import (
 	"runtime"
 	"strings"
 
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/model"
 )
 
 type sessionGroups struct {

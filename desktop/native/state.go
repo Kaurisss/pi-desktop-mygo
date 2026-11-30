@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"minicode.desktop/internal/bridge"
-	"minicode.desktop/internal/model"
-	"minicode.desktop/internal/workspace"
+	"pi.desktop/internal/bridge"
+	"pi.desktop/internal/model"
+	"pi.desktop/internal/workspace"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -56,7 +56,6 @@ type conversation struct {
 	Changes                       []model.Change
 	Files                         []string
 	FilesVersion                  uint64
-	Capabilities                  model.Capabilities
 	Draft                         string
 	Queue                         []queuedPrompt
 	Attachments                   []model.Attachment
@@ -100,9 +99,7 @@ type desktop struct {
 	sessions                               []model.Session
 	models                                 []model.Model
 	commands                               []model.Command
-	config                                 model.Configuration
 	piConfig                               model.PiConfig
-	discovery                              model.Discovery
 	client                                 requester
 	files                                  fileService
 	window                                 *mygo.Window
@@ -209,7 +206,6 @@ func newConversation(key, root string, state model.State) *conversation {
 	state.ContextTokens = 0
 	state.Breakdown = map[string]int{"system": 0, "tools": 0, "messages": 0}
 	state.TaskPending = false
-	state.Acceptance = ""
 	state.AlwaysAllow = nil
 	return &conversation{Key: key, Workspace: root, State: state, Open: map[string]bool{}, Artifacts: map[string]*artifact{}}
 }
@@ -302,7 +298,7 @@ func protocolProblem(version, minClient int) (string, string) {
 	case version == 0:
 		return "", ""
 	case version < protocolMin:
-		return trf("Agent 协议版本 %d 低于桌面端需要的 %d，请升级 MiniCode agent。", version, protocolMin), "error"
+		return trf("Agent 协议版本 %d 低于桌面端需要的 %d，请升级 Pi Sidecar。", version, protocolMin), "error"
 	case minClient > protocolMax:
 		return trf("Agent 需要协议版本 %d 以上的客户端，请升级桌面端。", minClient), "error"
 	case version > protocolMax:

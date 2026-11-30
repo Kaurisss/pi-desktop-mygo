@@ -14,17 +14,14 @@ import (
 	"github.com/egoist/mygo/plugins/updater"
 	updaterui "github.com/egoist/mygo/plugins/updater/native"
 	"github.com/egoist/mygo/ui"
-	"minicode.desktop/internal/bridge"
-	"minicode.desktop/internal/workspace"
+	"pi.desktop/internal/bridge"
+	"pi.desktop/internal/workspace"
 )
 
 const appVersion = "3.2.1"
 
 func projectRoot() string {
 	if override := os.Getenv("PI_PROJECT_ROOT"); override != "" {
-		return override
-	}
-	if override := os.Getenv("MINICODE_PROJECT_ROOT"); override != "" {
 		return override
 	}
 	dir, _ := os.Getwd()
@@ -59,7 +56,7 @@ func main() {
 	mygo.App.SetName("Pi Desktop")
 	mygo.App.SetVersion(appVersion)
 	if *fixture {
-		dir, err := os.MkdirTemp("", "minicode-native-qa-")
+		dir, err := os.MkdirTemp("", "pi-desktop-qa-")
 		if err != nil {
 			log.Fatal(err)
 		}

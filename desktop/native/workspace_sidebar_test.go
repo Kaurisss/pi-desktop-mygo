@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/model"
 )
 
 func TestBuildWorkspaceTreeGroupingStabilityAndSearch(t *testing.T) {

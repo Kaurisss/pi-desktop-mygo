@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/model"
 	"os"
 	"reflect"
 	"slices"

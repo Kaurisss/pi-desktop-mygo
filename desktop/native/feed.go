@@ -10,8 +10,8 @@ import (
 
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
-	"minicode.desktop/internal/content"
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/content"
+	"pi.desktop/internal/model"
 )
 
 var toolNames = map[string]struct{ Label, Done, Icon string }{
@@ -793,17 +793,17 @@ func (d *desktop) approval(c *ui.Context, p palette, item *model.FeedItem) {
 		card.Shadow(0, 10, 28, -8, ui.RGBA(20, 20, 19, 0.14))
 	}
 	addSpecularTop(card, p, 10)
-	question, iconName := tr("允许 MiniCode 编辑这个文件吗？"), "PencilLine"
+	question, iconName := tr("允许 Pi 编辑这个文件吗？"), "PencilLine"
 	switch item.Name {
 	case "bash", "powershell":
-		question, iconName = tr("允许 MiniCode 运行这条命令吗？"), "Terminal"
+		question, iconName = tr("允许 Pi 运行这条命令吗？"), "Terminal"
 	case "write":
-		question, iconName = tr("允许 MiniCode 写入这个文件吗？"), "FilePlus2"
+		question, iconName = tr("允许 Pi 写入这个文件吗？"), "FilePlus2"
 	case "workspace_trust":
 		question, iconName = tr("信任此工作区的插件并启动其 MCP 服务吗？"), "ShieldCheck"
 	case "edit":
 	default:
-		question, iconName = trf("允许 MiniCode 使用 %s 吗？", item.Name), "Wrench"
+		question, iconName = trf("允许 Pi 使用 %s 吗？", item.Name), "Wrench"
 	}
 	card.Children(func() {
 		ui.Row(c).Padding(12, 16).Gap(12).Gradient(p.WarningSoft, ui.Transparent, 90).BorderWidth(0, 0, 1, 0).BorderColor(p.BorderSubtle).Children(func() {

@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"minicode.desktop/internal/bridge"
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/bridge"
+	"pi.desktop/internal/model"
 )
 
 func TestApprovalDecisionOnlyUpdatesItsCall(t *testing.T) {

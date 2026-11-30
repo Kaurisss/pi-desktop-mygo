@@ -6,7 +6,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/model"
 )
 
 func (d *desktop) piModelSettings(c *ui.Context, p palette, s *settingsState) {

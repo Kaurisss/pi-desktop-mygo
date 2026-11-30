@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/model"
 )
 
 func TestT4BatchEditApprovalPreviewIncludesAllOperationsAndRefreshes(t *testing.T) {
@@ -68,15 +68,11 @@ func TestWritePreviewHasOneConsistentCodeLayout(t *testing.T) {
 		if tt.HasText(item.Output) {
 			t.Fatal("the same write output was rendered twice in different formats")
 		}
-		dir := filepath.Join("..", "..", "output", "native")
-		if err := os.MkdirAll(dir, 0755); err != nil {
-			t.Fatal(err)
-		}
 		name := "write-preview-light.png"
 		if dark {
 			name = "write-preview-dark.png"
 		}
-		file, err := os.Create(filepath.Join(dir, name))
+		file, err := os.Create(filepath.Join(t.TempDir(), name))
 		if err != nil {
 			t.Fatal(err)
 		}

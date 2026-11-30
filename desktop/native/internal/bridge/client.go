@@ -236,7 +236,7 @@ func diagnosticLog(cmd *exec.Cmd) *os.File {
 		}
 		return value
 	}
-	path := env("MINICODE_BRIDGE_LOG")
+	path := env("PI_BRIDGE_LOG")
 	if path == "" {
 		home := env("HOME")
 		if home == "" {
@@ -248,7 +248,7 @@ func diagnosticLog(cmd *exec.Cmd) *os.File {
 		if home == "" {
 			return nil
 		}
-		path = filepath.Join(home, ".minicode", "logs", "agent-stderr.log")
+		path = filepath.Join(home, ".pi", "agent", "logs", "pi-desktop-stderr.log")
 	}
 	if os.MkdirAll(filepath.Dir(path), 0700) != nil {
 		return nil

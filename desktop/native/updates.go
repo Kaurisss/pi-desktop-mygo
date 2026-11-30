@@ -32,7 +32,7 @@ func (d *desktop) updateSettings(c *ui.Context, p palette) {
 	if u == nil {
 		return
 	}
-	section(c, p, tr("应用更新"), tr("从 oysterhyd/minicode 的 GitHub Releases 获取签名更新。"), func() {
+	section(c, p, tr("应用更新"), tr("自动检查并获取 Pi Desktop 的签名更新。"), func() {
 		settingsRow(c, p, tr("自动检查更新"), tr("启动后在后台检查，每天最多一次。"), func() {
 			on := u.AutomaticChecks()
 			if toggle(c, p, &on, tr("启用自动检查更新")).Disabled(!u.Enabled()).Changed() {

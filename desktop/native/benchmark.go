@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"minicode.desktop/internal/bridge"
+	"pi.desktop/internal/bridge"
 )
 
 // This measures controller dispatch through native view construction. Layout,

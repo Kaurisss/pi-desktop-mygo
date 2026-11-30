@@ -5,7 +5,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"image/png"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -65,7 +64,7 @@ func TestNativeLanguageSwitchKeepsDraftAndAppliesImmediately(t *testing.T) {
 		t.Fatal("language switch did not update preference")
 	}
 	r.ui.Frame()
-	for _, label := range []string{"Settings", "Close settings", "Interface language", "Theme", "New conversation", "Search conversations"} {
+	for _, label := range []string{"Settings", "Close settings", "Interface language", "Theme", "New chat", "Search conversations"} {
 		if _, ok := r.ui.Find(label); !ok {
 			t.Errorf("English interface control %q missing", label)
 		}
@@ -83,18 +82,20 @@ func TestNativeLanguageSwitchKeepsDraftAndAppliesImmediately(t *testing.T) {
 	}
 }
 
-func TestNativeLanguageEnglishSnapshotsAndControlCoverage(t *testing.T) {
+func TestNativeLanguageEnglishControlCoverage(t *testing.T) {
 	t.Cleanup(func() { setUILanguage("zh") })
 	pages := []struct {
 		page  string
 		label string
 	}{
-		{"home", "New conversation"}, {"collapsed", "Expand sidebar"},
-		{"settings", "Interface language"}, {"settings-model", "Current conversation model"},
-		{"settings-permissions", "Tool permissions"}, {"permission-menu", "Permission mode"},
-		{"model-menu", "Switch model"}, {"reasoning", "Reasoning"},
-		{"settings-instructions", "Global instructions"}, {"settings-skills", "Search local resources"},
-		{"settings-mcp", "Search local resources"}, {"settings-plugins", "Search local resources"},
+		{"home", "New chat"},
+		{"collapsed", "Expand sidebar"},
+		{"settings", "Interface language"},
+		{"settings-model", "Default model"},
+		{"settings-providers", "Provider authentication"},
+		{"settings-extensions", "Reload"},
+		{"model-menu", "Switch model"},
+		{"reasoning", "Reasoning"},
 	}
 	for _, page := range pages {
 		t.Run(page.page, func(t *testing.T) {
@@ -105,19 +106,8 @@ func TestNativeLanguageEnglishSnapshotsAndControlCoverage(t *testing.T) {
 				r.ui.Frame()
 				r.settle()
 				if _, ok := r.ui.Find(page.label); !ok {
-					t.Errorf("English label %q missing on %s", page.label, page.page)
+					t.Errorf("English label %q missing on %s (%s)", page.label, page.page, theme)
 				}
-				dir := filepath.Join("..", "..", "output", "native")
-				_ = os.MkdirAll(dir, 0755)
-				file, err := os.Create(filepath.Join(dir, page.page+"-"+theme+"-en-1x.png"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := png.Encode(file, r.ui.Image()); err != nil {
-					_ = file.Close()
-					t.Fatal(err)
-				}
-				_ = file.Close()
 			}
 		})
 	}

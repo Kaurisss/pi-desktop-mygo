@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"minicode.desktop/internal/bridge"
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/bridge"
+	"pi.desktop/internal/model"
 )
 
 // Construction timestamps span the previous frame's layout, paint, presentation

@@ -1,11 +1,15 @@
-//go:build (linux && (amd64 || arm64)) || js
+//go:build (linux && !android && (amd64 || arm64)) || js || android
 
 package gl
 
 import (
+	"errors"
 	"fmt"
 	"unsafe"
 )
+
+// errNoContext is the error of drawing without a current context.
+var errNoContext = errors.New("gl: no current context")
 
 // Presenter shows frames drawn in memory in the bound framebuffer: what a
 // GtkGLArea shows when its content draws on the CPU after all, as when the
@@ -26,6 +30,9 @@ func (p *Presenter) Present(pix []byte, stride, width, height int) error {
 	}
 	if width <= 0 || height <= 0 || len(pix) < stride*(height-1)+4*width {
 		return nil
+	}
+	if !hasContext() {
+		return errNoContext
 	}
 	if c := currentContext(); c != p.context {
 		// A new context: the old one took the texture with it.

@@ -13,7 +13,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/model"
 )
 
 func TestMarkdownImagesLoadAndStayWithinWorkspace(t *testing.T) {
@@ -105,11 +105,7 @@ func TestReadImageToolVisibleWhenOperationGroupCollapsed(t *testing.T) {
 	if red < 5000 {
 		t.Fatalf("collapsed read-image preview absent: %d red pixels", red)
 	}
-	dir := filepath.Join("..", "..", "output", "native")
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	file, err := os.Create(filepath.Join(dir, "read-image-preview-light.png"))
+	file, err := os.Create(filepath.Join(t.TempDir(), "read-image-preview-light.png"))
 	if err != nil {
 		t.Fatal(err)
 	}

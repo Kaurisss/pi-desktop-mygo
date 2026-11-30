@@ -73,21 +73,6 @@ func (d *desktop) loadPreferences(dir string) {
 	data, err := os.ReadFile(d.store.path)
 	if err == nil {
 		_ = json.Unmarshal(data, &saved)
-	} else {
-		// The old host's workspace file is plain JSON and survives migration.
-		config, _ := os.UserConfigDir()
-		for _, name := range []string{"MiniCode", "minicode", "minicode-desktop"} {
-			profile := filepath.Join(config, name)
-			old, err := os.ReadFile(filepath.Join(profile, "workspace.json"))
-			if err != nil {
-				continue
-			}
-			_ = json.Unmarshal(old, &saved)
-			_ = importLegacyPreferences(profile, &saved)
-			if saved.Workspace != "" {
-				break
-			}
-		}
 	}
 	if saved.Preferences.FontScale < 0.8 || saved.Preferences.FontScale > 1.4 {
 		saved.Preferences.FontScale = 1

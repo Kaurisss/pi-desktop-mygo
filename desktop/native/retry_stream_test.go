@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"minicode.desktop/internal/bridge"
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/bridge"
+	"pi.desktop/internal/model"
 )
 
 func TestProviderRetryDiscardsOnlyCurrentStream(t *testing.T) {

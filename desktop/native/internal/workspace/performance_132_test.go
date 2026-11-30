@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/model"
 )
 
 func referenceStatus132(output string) []model.Change {

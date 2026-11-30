@@ -14,7 +14,7 @@ import (
 )
 
 func TestStderrProcess(t *testing.T) {
-	if os.Getenv("MINICODE_STDERR_HELPER") != "1" {
+	if os.Getenv("PI_STDERR_HELPER") != "1" {
 		return
 	}
 	fmt.Fprintln(os.Stderr, "ordinary startup log: Error count=0 中文")
@@ -28,7 +28,7 @@ func TestStderrProcess(t *testing.T) {
 func TestStderrIsDrainedToLogWithoutErrorEvents(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "agent.log")
 	cmd := exec.Command(os.Args[0], "-test.run=^TestStderrProcess$")
-	cmd.Env = append(os.Environ(), "MINICODE_STDERR_HELPER=1", "MINICODE_BRIDGE_LOG="+logPath)
+	cmd.Env = append(os.Environ(), "PI_STDERR_HELPER=1", "PI_BRIDGE_LOG="+logPath)
 	var mu sync.Mutex
 	var events []Event
 	c, err := Start(cmd, func(e Event) { mu.Lock(); events = append(events, e); mu.Unlock() })

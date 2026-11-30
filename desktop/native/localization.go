@@ -748,4 +748,107 @@ Inbox 线程流|Inbox stream
 移除附件|Remove attachment
 图片预览|Image preview
 关闭预览|Close preview
+描述任务，输入 / 使用 Pi 命令或 Skill，@ 引用文件|Describe your task, type / for Pi commands or skills, @ to reference files
+排队后续消息（Follow-up），当前回合结束后发送…|Queue a follow-up message to send after the current turn…
+输入引导消息（Steer），工具调用结束后立即插入…|Enter a steering message to inject after tool calls…
+回复 Pi…|Reply to Pi…
+关|Off
+搜索模型|Search models
+搜索模型或 Provider…|Search models or providers…
+没有匹配的模型，请先在 Provider 鉴权中配置 API Key 或 OAuth。|No matching models. Configure an API key or OAuth in Provider authentication first.
+ · 未配置鉴权|\x20· Not authenticated
+显示前 %d / %d 个匹配模型，可输入关键字缩小范围|Showing first %d of %d matching models; type to narrow results
+配置 Provider 鉴权与模型|Configure provider auth & models
+Pi 运行与队列模式|Pi runtime & queue mode
+运行中发送模式|In-flight send mode
+手动压缩上下文|Compact context manually
+手动压缩上下文 (/compact)|Compact context (/compact)
+上下文压缩|Context compaction
+正在压缩当前会话上下文…|Compacting current session context…
+从此消息分叉新会话|Fork conversation from this message
+允许 Pi 编辑这个文件吗？|Allow Pi to edit this file?
+允许 Pi 运行这条命令吗？|Allow Pi to run this command?
+允许 Pi 写入这个文件吗？|Allow Pi to write this file?
+允许 Pi 使用 %s 吗？|Allow Pi to use %s?
+保存|Save
+新建窗口|New window
+切换左侧面板|Toggle left sidebar
+切换右侧工作台|Toggle right workbench
+切换深浅色主题|Toggle light/dark theme
+Pi 扩展通知|Pi extension notice
+浏览器授权|Browser authorization
+Pi 需要你的输入|Pi needs your input
+扩展交互响应失败|Failed to respond to extension UI
+Pi 扩展交互|Pi extension prompt
+确认|Confirm
+提交|Submit
+已复制|Copied
+重新打开浏览器|Reopen browser
+选择当前会话并持久化为 Pi 全局默认模型（写入 ~/.pi/agent/settings.json）|Select for the current session and persist as Pi's global default (~/.pi/agent/settings.json)
+搜索已配置鉴权的模型…|Search authenticated models…
+暂无可用模型，请先在“Provider 鉴权”中配置 API Key 或完成 OAuth 登录。|No available models yet. Configure an API key or OAuth login in Provider authentication first.
+前往配置 Provider 鉴权|Go to Provider authentication
+思考|Thinking
+控制 Pi 推理模型的默认思考深度（同步保存到全局配置）。|Control the default thinking depth for Pi reasoning models (saved globally).
+当前选中的模型不支持调整思考强度。|The selected model does not support adjusting thinking depth.
+上下文与消息队列|Context & message queue
+对应 Pi 的自动压缩与运行中消息投递策略|Configure Pi auto-compaction and in-flight message delivery
+自动压缩上下文|Auto-compact context
+上下文接近窗口上限时由 Pi 自动摘要归档较早回合|Automatically summarize earlier turns as context approaches the window limit
+Steer 投递策略|Steer delivery mode
+运行中多条引导消息是一次逐条还是合并投递|Whether queued steering messages are delivered one-at-a-time or all together
+Steer 策略|Steer mode
+Follow-up 投递策略|Follow-up delivery mode
+回合结束后的排队消息是一次逐条还是合并投递|Whether follow-up messages after a turn are delivered one-at-a-time or all together
+Follow-up 策略|Follow-up mode
+Provider 鉴权|Provider authentication
+Provider 鉴权（Pi AuthStorage）|Provider authentication (Pi AuthStorage)
+密钥与 OAuth 凭据由 Pi SDK 直接保存在 ~/.pi/agent/auth.json，与 CLI 共享。|API keys and OAuth credentials are stored in ~/.pi/agent/auth.json by Pi SDK and shared with Pi CLI.
+搜索 Provider|Search providers
+搜索 anthropic、openai、google、deepseek…|Search anthropic, openai, google, deepseek…
+刷新|Refresh
+%d 个模型|%d models
+OAuth 登录|OAuth login
+正在启动 %s OAuth 登录…|Starting %s OAuth login…
+%s OAuth 登录成功|%s OAuth login succeeded
+设置 API Key|Set API key
+移除凭据|Remove credentials
+已移除 %s 的本地凭据|Removed local credentials for %s
+输入 %s API Key…|Enter %s API key…
+API Key 不能为空|API key cannot be empty
+已保存 %s API Key|Saved %s API key
+没有匹配的 Provider。|No matching providers.
+Pi 资源目录与重载|Pi resources & reload
+展示当前工作区与 ~/.pi/agent 中已加载的扩展、技能、Prompt 模板与上下文文件（只读）。|Read-only overview of extensions, skills, prompt templates, and context files loaded from the workspace and ~/.pi/agent.
+Agent 配置目录|Agent config directory
+打开目录|Open folder
+重新加载|Reload
+已重新加载 Pi 资源|Reloaded Pi resources
+扩展 (%d)|Extensions (%d)
+未发现已加载的 Pi 扩展。|No Pi extensions loaded.
+%d 工具|%d tools
+%d 命令|%d commands
+技能 Skills (%d)|Skills (%d)
+在输入框中输入 /skill:<名称> 可直接调用|Type /skill:<name> in the composer to invoke directly
+未发现已加载的 Skill。|No skills loaded.
+Prompt 模板 (%d)|Prompt templates (%d)
+未发现 Prompt 模板。|No prompt templates found.
+上下文文件 (%d)|Context files (%d)
+加载诊断 (%d)|Diagnostics (%d)
+模型与思考|Models & thinking
+扩展与技能|Extensions & skills
+模型与思考强度在下一次请求生效。|Model and thinking depth take effect on the next request.
+Pi 回复所用的字体|The typeface of Pi's replies
+基于 Pi Coding Agent SDK 的原生桌面工作台。配置与会话共享于 ~/.pi/agent。|Native desktop workbench powered by the Pi Coding Agent SDK. Config and sessions are shared in ~/.pi/agent.
+基于 Pi Coding Agent SDK 的原生桌面工作台。数据目录：%s|Native desktop workbench powered by the Pi Coding Agent SDK. Data directory: %s
+调整工作台宽度|Resize workbench
+新对话|New chat
+Pi 资源|Pi resources
+已重新加载扩展、技能和提示模板|Reloaded extensions, skills, and prompt templates
+搜索对话|Search conversations
+清除搜索|Clear search
+刷新对话列表|Refresh conversations
+Agent 协议版本 %d 低于桌面端需要的 %d，请升级 Pi Sidecar。|Agent protocol %d is older than the %d this desktop needs; please upgrade Pi Sidecar.
+已创建分叉会话|Forked conversation created
+自动检查并获取 Pi Desktop 的签名更新。|Automatically check for and download signed Pi Desktop updates.
 `

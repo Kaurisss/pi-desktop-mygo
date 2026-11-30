@@ -7,7 +7,7 @@ import (
 
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/model"
 )
 
 type contextMenuItem struct {

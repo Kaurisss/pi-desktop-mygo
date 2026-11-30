@@ -19,8 +19,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	_ "golang.org/x/image/webp"
-	"minicode.desktop/internal/model"
-	"minicode.desktop/internal/workspace"
+	"pi.desktop/internal/model"
+	"pi.desktop/internal/workspace"
 )
 
 type messageImage struct {

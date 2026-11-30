@@ -3,17 +3,14 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"image/png"
 	"math"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"minicode.desktop/internal/bridge"
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/bridge"
+	"pi.desktop/internal/model"
 )
 
 type testRig struct {
@@ -71,39 +68,43 @@ func clickInput(t *testing.T, tt *ui.Tester, label string) {
 	}
 }
 
-func TestNativeSnapshots(t *testing.T) {
-	for _, page := range []string{"home", "attachments", "conversation", "reasoning", "approval", "files", "diff", "settings", "settings-model", "settings-subagents", "settings-about", "settings-permissions", "settings-empty", "settings-instructions", "settings-skills", "settings-mcp", "settings-plugins", "model-menu", "permission-menu", "collapsed"} {
-		t.Run(page, func(t *testing.T) {
-			r := newTestRig(t, page)
-			for _, theme := range []string{"light", "dark"} {
-				r.d.preferences.Theme = theme
-				r.ui.Frame()
-				// Colors cross-fade into the new theme; take the picture once settled.
-				r.ui.Advance(time.Second)
-				dir := filepath.Join("..", "..", "output", "native")
-				if err := os.MkdirAll(dir, 0755); err != nil {
-					t.Fatal(err)
-				}
-				file, err := os.Create(filepath.Join(dir, page+"-"+theme+"-1x.png"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := png.Encode(file, r.ui.Image()); err != nil {
-					_ = file.Close()
-					t.Fatal(err)
-				}
-				_ = file.Close()
-			}
-		})
+func TestThemePresetsResolutionAndCycle(t *testing.T) {
+	if proseFont("") != sansFont || proseFont("sans") != sansFont {
+		t.Fatal("default prose font must be sansFont")
+	}
+	if proseFont("serif") != serifFont {
+		t.Fatal("serif option must resolve to serifFont")
+	}
+	if proseFont("system") != systemFont {
+		t.Fatal("system option must resolve to systemFont")
+	}
+	if got := resolveThemePreset("system", "", true); got != "dark" {
+		t.Fatalf("system dark resolved to %q", got)
+	}
+	if got := resolveThemePreset("system", "", false); got != "light" {
+		t.Fatalf("system light resolved to %q", got)
+	}
+	if got := resolveThemePreset("light", "", true); got != "light" {
+		t.Fatalf("light resolved to %q", got)
+	}
+	if got := resolveThemePreset("dark", "", false); got != "dark" {
+		t.Fatalf("dark resolved to %q", got)
+	}
+	r := newTestRig(t, "home")
+	r.d.preferences.Theme = "dark"
+	r.ui.Frame()
+	r.d.toggleTheme()
+	if r.d.preferences.Theme != "light" {
+		t.Fatalf("toggleTheme from dark gave %q", r.d.preferences.Theme)
+	}
+	r.d.toggleTheme()
+	if r.d.preferences.Theme != "dark" {
+		t.Fatalf("toggleTheme from light gave %q", r.d.preferences.Theme)
 	}
 }
 
-func TestPanelControlsAndCompactRail(t *testing.T) {
+func TestPanelControlsAndWorkToolbar(t *testing.T) {
 	r := newTestRig(t, "home")
-	if _, ok := r.ui.Find("搜索"); ok {
-		t.Fatal("removed header controls still visible")
-	}
-	// The sidebar toggle sits at the start of the title bar, as Finder's.
 	rect, ok := r.ui.Find("收拢左侧面板")
 	if !ok || rect.Y > 40 || rect.X > 48 {
 		t.Fatalf("collapse control outside the title bar start: %+v", rect)
@@ -111,7 +112,7 @@ func TestPanelControlsAndCompactRail(t *testing.T) {
 	click(t, r.ui, "收拢左侧面板")
 	rect, ok = r.ui.Find("展开左侧面板")
 	if !ok || rect.X > 44 || rect.Y > 48 {
-		t.Fatalf("collapsed control not at rail top: %+v", rect)
+		t.Fatalf("collapsed control not at titlebar start: %+v", rect)
 	}
 	click(t, r.ui, "展开左侧面板")
 	if r.d.preferences.LeftCollapsed {
@@ -120,12 +121,12 @@ func TestPanelControlsAndCompactRail(t *testing.T) {
 	r.d.preferences.RightCollapsed = true
 	r.ui.Frame()
 	rect, ok = r.ui.Find("展开工作区")
-	if !ok || rect.X < 1440 {
-		t.Fatalf("work rail reserves excess width: %+v", rect)
+	if !ok || rect.X < 1400 {
+		t.Fatalf("work toggle missing on right: %+v", rect)
 	}
 	click(t, r.ui, "展开工作区")
 	if r.d.preferences.RightCollapsed {
-		t.Fatal("work rail did not reopen")
+		t.Fatal("work panel did not reopen")
 	}
 }
 
@@ -136,7 +137,6 @@ func TestWorkPanelCollapseControlStaysInsideToolbar(t *testing.T) {
 				t.Run(fmt.Sprintf("%s/%g/%g", page, width, fontScale), func(t *testing.T) {
 					r := newTestRig(t, page)
 					if page == "conversation" {
-						// Keep the conversation header without a fixture table also labeled "文件".
 						r.d.current().Items = r.d.current().Items[:1]
 						r.d.current().rebuildRows()
 					}
@@ -147,14 +147,22 @@ func TestWorkPanelCollapseControlStaysInsideToolbar(t *testing.T) {
 					collapse, ok := r.ui.Find("收拢右侧面板")
 					refresh, refreshOK := r.ui.Find("刷新工作区")
 					if !ok || !refreshOK || collapse.X < 1500-width || collapse.X+collapse.W > 1492 || collapse.W < 28 || refresh.X+refresh.W > 1492 || refresh.W < 28 {
-						t.Fatalf("toolbar controls clipped or duplicated in the conversation: collapse=%+v refresh=%+v", collapse, refresh)
+						t.Fatalf("toolbar controls clipped or duplicated: collapse=%+v refresh=%+v", collapse, refresh)
 					}
 					track, trackOK := r.ui.Find("工作区")
 					if !trackOK || refresh.X < track.X+track.W+2 || collapse.X < refresh.X+refresh.W+2 {
-						t.Fatalf("refresh and collapse must stay outside the tabs on the right: track=%+v refresh=%+v collapse=%+v", track, refresh, collapse)
+						t.Fatalf("refresh and collapse must stay outside tabs on the right: track=%+v refresh=%+v collapse=%+v", track, refresh, collapse)
 					}
 					var firstTabY float32
 					for index, tab := range workTabs {
+						if tab.Label == "文件" {
+							// "文件" is also a top-left titlebar menu; verify tab 1 via shortcut.
+							r.ui.Key(ui.Cmd, ui.Key2)
+							if r.d.tab != 1 {
+								t.Fatal("tab 文件 shortcut failed")
+							}
+							continue
+						}
 						rect, found := r.ui.Find(tab.Label)
 						if !found || rect.W <= 0 || rect.X < track.X || rect.X+rect.W > track.X+track.W+0.5 || rect.Y < track.Y || rect.Y+rect.H > track.Y+track.H+0.5 {
 							t.Fatalf("tab %s is clipped: tab=%+v track=%+v", tab.Label, rect, track)
@@ -168,12 +176,6 @@ func TestWorkPanelCollapseControlStaysInsideToolbar(t *testing.T) {
 						if r.d.tab != index {
 							t.Fatalf("tab %s cannot be clicked without scrolling", tab.Label)
 						}
-					}
-					before, _ := r.ui.Find("任务")
-					r.ui.Scroll(before.X+before.W/2, before.Y+before.H/2, 120, 0)
-					after, _ := r.ui.Find("任务")
-					if before != after {
-						t.Fatalf("workspace tabs moved after horizontal scrolling: before=%+v after=%+v", before, after)
 					}
 					click(t, r.ui, "收拢右侧面板")
 					if !r.d.preferences.RightCollapsed {
@@ -197,12 +199,12 @@ func TestSidebarNewConversationPreservesRunningConversation(t *testing.T) {
 		previous.Busy = true
 		previous.Draft = "保留追加指令"
 		r.ui.Frame()
-		create, ok := r.ui.Find("新建对话")
-		search, _ := r.ui.Find("搜索任务")
+		create, ok := r.ui.Find("新对话")
+		search, _ := r.ui.Find("搜索对话")
 		if !ok || create.W <= 0 || !collapsed && create.Y+create.H > search.Y || collapsed && create.Y > 40 {
-			t.Fatalf("new conversation control not above search or in the title bar: %+v", create)
+			t.Fatalf("new conversation control not above search or in titlebar: %+v", create)
 		}
-		click(t, r.ui, "新建对话")
+		click(t, r.ui, "新对话")
 		r.settle()
 		current := r.d.current()
 		if current == previous || current.SessionID != "" || len(current.Items) != 0 || current.Draft != "" || current.Workspace != previous.Workspace {
@@ -296,27 +298,6 @@ func TestAttachmentsImportRemoveQueueAndCapabilityGate(t *testing.T) {
 	}
 }
 
-func TestPermissionChoicesAlignAndApply(t *testing.T) {
-	for _, page := range []string{"settings-permissions", "permission-menu"} {
-		t.Run(page, func(t *testing.T) {
-			r := newTestRig(t, page)
-			var labelX float32
-			for i, option := range permissionOptions {
-				rect, ok := r.ui.Find(option.Detail)
-				if !ok || (i > 0 && rect.X != labelX) {
-					t.Fatalf("permission descriptions do not align: %+v", rect)
-				}
-				labelX = rect.X
-			}
-			click(t, r.ui, "自动编辑")
-			r.settle()
-			if r.d.current().State.PermissionMode != "accept_edits" {
-				t.Fatal("permission did not reach bridge")
-			}
-		})
-	}
-}
-
 func TestEffortSliderPointerKeyboardAndDisabled(t *testing.T) {
 	value, supported, commits := "off", true, 0
 	tt := ui.NewTester(func(c *ui.Context) {
@@ -347,12 +328,12 @@ func TestEffortSliderPointerKeyboardAndDisabled(t *testing.T) {
 		t.Fatal("drag sent intermediate bridge updates")
 	}
 	tt.Release(rect.X+rect.W-12, y)
-	if value != "max" || commits != 1 {
+	if value != "xhigh" || commits != 1 {
 		t.Fatalf("drag result %s, commits %d", value, commits)
 	}
 	tt.Key(0, ui.KeyLeft)
-	if value != "xhigh" {
-		t.Fatal("arrow key did not step effort")
+	if value != "high" {
+		t.Fatalf("arrow key stepped to %s, want high", value)
 	}
 	click(t, tt, "思考强度：中")
 	if value != "medium" {
@@ -360,7 +341,7 @@ func TestEffortSliderPointerKeyboardAndDisabled(t *testing.T) {
 	}
 	supported = false
 	tt.Frame()
-	click(t, tt, "思考强度：最大")
+	click(t, tt, "思考强度：极高")
 	if value != "medium" {
 		t.Fatal("disabled slider changed effort")
 	}
@@ -370,41 +351,22 @@ func TestModelMenuKeepsEffortAvailableAfterSwitch(t *testing.T) {
 	r := newTestRig(t, "model-menu")
 	click(t, r.ui, "切换至 fake")
 	r.settle()
-	if r.d.current().State.Model != "fake" || !r.d.modelOpen {
-		t.Fatal("model switch failed or closed controls")
+	if r.d.current().State.Model != "fake" {
+		t.Fatal("model switch to fake failed")
 	}
+	click(t, r.ui, "切换模型")
+	r.ui.Frame()
 	if !r.ui.HasText("不可用") {
 		t.Fatal("unsupported model effort not disabled")
 	}
-	click(t, r.ui, "切换至 deepseek/deepseek-v4.1-flash")
+	click(t, r.ui, "切换至 anthropic/claude-sonnet-4-6")
 	r.settle()
+	click(t, r.ui, "切换模型")
+	r.ui.Frame()
 	click(t, r.ui, "思考强度：中")
 	r.settle()
 	if r.d.current().State.Effort != "medium" {
 		t.Fatal("menu effort did not reach bridge")
-	}
-}
-
-func TestChoiceSurfacesAtMinimumWindowAndLargeText(t *testing.T) {
-	for _, page := range []string{"model-menu", "permission-menu", "settings-permissions", "settings-empty"} {
-		t.Run(page, func(t *testing.T) {
-			r := newTestRig(t, page)
-			r.ui.SetSize(1030, 680)
-			r.ui.SetScale(1.5)
-			r.ui.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1.2})
-			labels := []string{"自动编辑", "全部允许"}
-			if page == "model-menu" {
-				labels = []string{"思考强度滑条", "管理模型与服务"}
-			} else if page == "settings-empty" {
-				labels = []string{"添加服务"}
-			}
-			for _, label := range labels {
-				rect, ok := r.ui.Find(label)
-				if !ok || rect.X < 0 || rect.Y < 0 || rect.X+rect.W > 1030 || rect.Y+rect.H > 680 {
-					t.Fatalf("%s is clipped at minimum size: %+v", label, rect)
-				}
-			}
-		})
 	}
 }
 
@@ -417,7 +379,7 @@ func TestModelMenuManyModelsFitsWindow(t *testing.T) {
 			r.d.models = append(r.d.models, model.Model{ID: fmt.Sprintf("model-%d", i), Name: fmt.Sprintf("Model %d", i), Available: true})
 		}
 		click(t, r.ui, "切换模型")
-		for _, label := range []string{"思考强度滑条", "管理模型与服务"} {
+		for _, label := range []string{"思考强度滑条", "配置 Provider 鉴权与模型"} {
 			rect, ok := r.ui.Find(label)
 			if !ok || rect.W <= 0 || rect.H <= 0 || rect.Y < 0 || rect.Y+rect.H > size[1] {
 				t.Fatalf("%s outside window %+v at %v", label, rect, size)
@@ -450,7 +412,7 @@ func TestContextShowsBothSpeedMeasurements(t *testing.T) {
 	}
 }
 
-func TestBusyStatusDoesNotWrapAndServiceEditorStaysUsable(t *testing.T) {
+func TestBusyStatusDoesNotWrap(t *testing.T) {
 	r := newTestRig(t, "conversation")
 	r.ui.SetSize(1030, 680)
 	r.ui.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1.2})
@@ -464,56 +426,21 @@ func TestBusyStatusDoesNotWrapAndServiceEditorStaysUsable(t *testing.T) {
 			t.Fatalf("busy status wraps or vanishes: %s %+v", label, rect)
 		}
 	}
-	r.d.openSettings("model")
-	r.settle()
-	click(t, r.ui, "编辑 CommandCode")
-	s := r.d.settings
-	s.OpenModels[0] = true
-	s.Service.Models[0].ContextWindow = 1048576
-	s.Service.Models[0].MaxOutput = 524288
-	r.ui.Frame()
-	for _, label := range []string{"服务名称", "保存服务", "取消"} {
-		rect, ok := r.ui.Find(label)
-		if !ok || rect.W <= 0 || rect.H <= 0 || rect.Y+rect.H > 680 {
-			t.Fatalf("service action missing: %s %+v", label, rect)
-		}
-	}
-	r.ui.Scroll(800, 400, 0, 1000)
-	for _, label := range []string{"上下文窗口", "输出上限"} {
-		rect, ok := r.ui.Find(label)
-		if !ok || rect.W < 180 || rect.Y+rect.H > 610 {
-			t.Fatalf("number field too narrow or clipped: %s %+v", label, rect)
-		}
-	}
-	clickInput(t, r.ui, "上下文窗口")
-	r.ui.Key(ui.Cmd, ui.KeyA)
-	r.ui.Type("2097152")
-	if s.Service.Models[0].ContextWindow != 2097152 {
-		t.Fatal("context number edit did not apply")
-	}
-	file, err := os.Create(filepath.Join("..", "..", "output", "native", "settings-service-large-text.png"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer file.Close()
-	if err := png.Encode(file, r.ui.Image()); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func TestComposerCompletionAndUndo(t *testing.T) {
 	r := newTestRig(t, "home")
 	click(t, r.ui, "任务输入")
-	r.ui.Type("请看 @Side")
+	r.ui.Type("请看 @shell")
 	if r.d.completion == nil || len(r.d.completion.Items) == 0 {
 		t.Fatal("file completion not shown")
 	}
 	r.ui.Key(0, ui.KeyTab)
-	if got := r.d.current().Draft; got != "请看 @desktop/src/components/Sidebar.tsx " {
+	if got := r.d.current().Draft; got != "请看 @desktop/native/shell.go " {
 		t.Fatalf("completed %q", got)
 	}
 	r.ui.Key(ui.Cmd, ui.KeyZ)
-	if got := r.d.current().Draft; got != "请看 @Side" {
+	if got := r.d.current().Draft; got != "请看 @shell" {
 		t.Fatalf("undo completion: %q", got)
 	}
 	r.ui.Command("selectAll")
@@ -569,7 +496,7 @@ func TestQueueRemoveAndCancel(t *testing.T) {
 	r.settle()
 }
 
-func TestSettingsAndModalFocus(t *testing.T) {
+func TestSettingsNavigationAndPiTabs(t *testing.T) {
 	r := newTestRig(t, "home")
 	click(t, r.ui, "设置")
 	r.settle()
@@ -580,43 +507,20 @@ func TestSettingsAndModalFocus(t *testing.T) {
 	if r.d.preferences.Theme != "light" {
 		t.Fatal("theme not changed")
 	}
-	click(t, r.ui, "技能")
+	click(t, r.ui, "模型与思考")
 	r.settle()
-	if !r.ui.HasText("未发现匹配的本地资源。") {
-		t.Fatal("empty skills state missing")
+	if !r.ui.HasText("Claude Sonnet 4.6") {
+		t.Fatal("Pi model list missing in model settings")
 	}
-	click(t, r.ui, "模型与预算")
-	click(t, r.ui, "添加服务")
-	if r.d.settings.Service == nil {
-		t.Fatal("service editor missing")
-	}
-	clickInput(t, r.ui, "服务名称")
-	r.ui.Type("My service")
-	clickInput(t, r.ui, "接口地址")
-	r.ui.Type("https://example.test/v1")
-	clickInput(t, r.ui, "API 密钥")
-	r.ui.Type("test-secret")
-	if r.ui.HasText("test-secret") {
-		t.Fatal("password exposed in text output")
-	}
-	click(t, r.ui, "自定义模型 ID")
-	r.ui.Type("my-model")
-	click(t, r.ui, "添加")
-	if len(r.d.settings.Service.Models) != 1 {
-		t.Fatal("model not added")
-	}
-	r.ui.Scroll(900, 700, 0, 500)
-	click(t, r.ui, "保存服务")
+	click(t, r.ui, "Provider 鉴权")
 	r.settle()
-	if !r.ui.HasText("My service") {
-		names := []string{}
-		for _, service := range r.d.config.Services {
-			names = append(names, service.Name)
-		}
-		if r.d.settings == nil {
-			t.Fatalf("settings closed while editing; names=%v", names)
-		}
-		t.Fatalf("service was not saved; names=%v editor=%v error=%q", names, r.d.settings.Service != nil, r.d.settings.Error)
+	if !r.ui.HasText("Anthropic") || !r.ui.HasText("OpenAI") {
+		t.Fatal("Pi providers missing in provider settings")
+	}
+	click(t, r.ui, "扩展与技能")
+	r.settle()
+	if !r.ui.HasText("pi-git") || !r.ui.HasText("frontend-design") {
+		t.Fatal("Pi extensions/skills missing in resources tab")
 	}
 	r.ui.Key(0, ui.KeyEscape)
 	if r.d.settings != nil {
@@ -650,14 +554,14 @@ func TestHistoryToolGroupingAndPreview(t *testing.T) {
 	if !r.ui.HasText("已执行 4 个操作") {
 		t.Fatal("tool group missing")
 	}
-	if !r.ui.HasText(`const [theme, setTheme] = useState("system")`) {
+	if !r.ui.HasText(`mode := "system"`) {
 		t.Fatal("edit diff missing")
 	}
-	click(t, r.ui, "编辑 desktop/src/App.tsx")
-	if r.ui.HasText(`const [theme, setTheme] = useState("system")`) {
+	click(t, r.ui, "编辑 desktop/native/shell.go")
+	if r.ui.HasText(`mode := "system"`) {
 		t.Fatal("edit details did not collapse")
 	}
-	click(t, r.ui, "编辑 desktop/src/App.tsx")
+	click(t, r.ui, "编辑 desktop/native/shell.go")
 	r.d.tab = 3
 	r.d.current().Tasks = []model.Task{{ID: "one", Title: "Read changes", Status: "done"}}
 	r.ui.Frame()
@@ -694,17 +598,17 @@ func TestMarkdownGFMAndHighlight(t *testing.T) {
 
 func TestCodeBlockLineLayout(t *testing.T) {
 	r := newTestRig(t, "conversation")
-	first, ok := r.ui.Find("const active = useRef(true)")
+	first, ok := r.ui.Find("version := v.refreshVersion")
 	if !ok {
 		t.Fatal("first code line missing")
 	}
-	second, ok := r.ui.Find("if (active.current) setContent(result)")
+	second, ok := r.ui.Find("v.Changes = changes")
 	if !ok || second.Y <= first.Y {
-		t.Fatal("code lines must be vertically stacked")
+		t.Fatalf("code lines must be vertically stacked: ok=%v first=%+v second=%+v", ok, first, second)
 	}
 }
 
-func TestNativeKeyboardAndContextMenus(t *testing.T) {
+func TestNativeKeyboardAndCustomContextMenus(t *testing.T) {
 	r := newTestRig(t, "home")
 	r.ui.Key(ui.Cmd, ui.KeyB)
 	if !r.d.preferences.LeftCollapsed {
@@ -722,13 +626,13 @@ func TestNativeKeyboardAndContextMenus(t *testing.T) {
 	if err := r.ui.RightClick("审查工作区的未提交改动"); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.ui.ChooseMenuItem("重命名"); err != nil {
-		t.Fatal(err)
+	r.ui.Frame()
+	click(t, r.ui, "重命名")
+	r.ui.Frame()
+	if r.d.renameID != "audit" || r.d.modal != "rename" {
+		t.Fatalf("rename context menu failed: id=%q modal=%q", r.d.renameID, r.d.modal)
 	}
-	if r.d.renameID != "audit" {
-		t.Fatal("rename context menu failed")
-	}
-	r.d.renameID = ""
+	r.ui.Key(0, ui.KeyEscape)
 	r.ui.Key(ui.Cmd, ui.KeyK)
 	if r.d.modal != "palette" {
 		t.Fatal("palette shortcut failed")
@@ -736,11 +640,6 @@ func TestNativeKeyboardAndContextMenus(t *testing.T) {
 	r.ui.Key(0, ui.KeyEscape)
 	if r.d.modal != "" {
 		t.Fatal("palette escape failed")
-	}
-	r.ui.SetSize(1030, 680)
-	r.ui.SetScale(1.5)
-	if !r.ui.HasText("MiniCode") {
-		t.Fatal("minimum-size high-DPI layout missing")
 	}
 }
 

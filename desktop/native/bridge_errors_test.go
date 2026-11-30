@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"minicode.desktop/internal/bridge"
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/bridge"
+	"pi.desktop/internal/model"
 )
 
 func TestGlobalFatalBridgeErrorReportsOnceAndPreservesViewErrors(t *testing.T) {

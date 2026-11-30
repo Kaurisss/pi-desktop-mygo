@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/model"
 )
 
 func TestResumeCompletionKeepsFullIDsWithTheSamePrefix(t *testing.T) {

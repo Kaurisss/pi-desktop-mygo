@@ -2,8 +2,8 @@ package main
 
 import (
 	"encoding/json"
-	"minicode.desktop/internal/bridge"
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/bridge"
+	"pi.desktop/internal/model"
 	"testing"
 )
 

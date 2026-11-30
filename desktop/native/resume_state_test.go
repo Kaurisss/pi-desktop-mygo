@@ -5,9 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/model"
 )
 
 func TestResumeRefreshesMissingCachedSession(t *testing.T) {
@@ -66,12 +67,13 @@ func TestResumeRefreshCannotUndoANewerNavigation(t *testing.T) {
 	base := r.d.client.(*fixtureClient)
 	r.d.sessions = nil
 	entered, release := make(chan struct{}), make(chan struct{})
+	var markEntered sync.Once
 	r.d.client = auditRequester(func(ctx context.Context, method string, params, target any) error {
 		if method == "runSlash" {
 			return json.Unmarshal([]byte(`{"action":"resume","sessionId":"audit"}`), target)
 		}
 		if method == "listSessions" {
-			close(entered)
+			markEntered.Do(func() { close(entered) })
 			<-release
 		}
 		return base.Request(ctx, method, params, target)

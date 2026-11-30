@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/model"
 	"testing"
 )
 

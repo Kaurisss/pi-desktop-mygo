@@ -1,7 +1,7 @@
 package main
 
 import (
-	"minicode.desktop/internal/bridge"
+	"pi.desktop/internal/bridge"
 	"testing"
 )
 

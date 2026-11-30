@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/model"
 )
 
 func runInstalledProbe(d *desktop, path string, started time.Time) {

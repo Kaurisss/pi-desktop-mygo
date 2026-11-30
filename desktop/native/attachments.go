@@ -11,7 +11,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/model"
 )
 
 var mediaLabels = map[string]string{"image": "图片", "pdf": "PDF", "audio": "音频", "video": "视频"}

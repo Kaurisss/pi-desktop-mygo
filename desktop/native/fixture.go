@@ -3,24 +3,21 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/model"
 )
 
 type fixtureClient struct {
-	mu           sync.Mutex
-	State        model.State
-	Sessions     []model.Session
-	Models       []model.Model
-	Config       model.Configuration
-	Detail       model.Detail
-	Instructions instructionsDraft
-	Local        localExtensions
+	mu       sync.Mutex
+	State    model.State
+	Sessions []model.Session
+	Models   []model.Model
+	PiConfig model.PiConfig
+	Detail   model.Detail
 }
 
 func (f *fixtureClient) Request(_ context.Context, method string, params any, target any) error {
@@ -32,35 +29,21 @@ func (f *fixtureClient) Request(_ context.Context, method string, params any, ta
 	var result any = f.State
 	switch method {
 	case "initialize":
-		result = map[string]any{"sessions": f.Sessions, "models": f.Models, "state": f.State, "commands": fixtureCommands()}
+		result = map[string]any{
+			"protocolVersion":   3,
+			"minClientProtocol": 3,
+			"sessions":          f.Sessions,
+			"models":            f.Models,
+			"piConfig":          f.PiConfig,
+			"state":             f.State,
+			"commands":          fixtureCommands(),
+		}
 	case "listSessions":
 		result = f.Sessions
 	case "listModels":
 		result = f.Models
-	case "getConfiguration":
-		result = f.Config
-	case "getCredentialImportInfo":
-		result = credentialImportInfo{SourcePath: "~/.zcode/v2/provider_config.json", DataDescription: "读取 Command Code 的接口地址和 API Key。", StorageDescription: "API Key 保存到系统安全存储（DPAPI / Keychain / Secret Service），配置只保存引用。"}
-	case "importCommandCode":
-		if !model.Bool(p["confirmed"]) {
-			return fmt.Errorf("explicit consent required")
-		}
-		f.Config.Services = append(f.Config.Services, model.Service{ID: "imported-fixture", Name: "Command Code (imported)", BaseURL: "https://example.test/v1", APIStyle: "openai", HasAPIKey: true, Enabled: true, Models: []model.ServiceModel{}})
-		result = f.Config
-	case "getInstructions":
-		result = f.Instructions
-	case "saveInstructions":
-		f.Instructions.Content, f.Instructions.Exists = model.String(p["content"]), true
-		result = f.Instructions
-	case "getLocalExtensions", "setLocalExtensionEnabled":
-		if method == "setLocalExtensionEnabled" {
-			for i := range f.Local.Entries {
-				if f.Local.Entries[i].ID == model.String(p["id"]) {
-					f.Local.Entries[i].Enabled, _ = p["enabled"].(bool)
-				}
-			}
-		}
-		result = f.Local
+	case "getPiConfig":
+		result = f.PiConfig
 	case "getSession":
 		detail := f.Detail
 		id := model.String(p["sessionId"])
@@ -80,16 +63,54 @@ func (f *fixtureClient) Request(_ context.Context, method string, params any, ta
 	case "setModel":
 		f.State.Model = model.String(p["model"])
 		result = f.State
-	case "setEffort":
-		f.State.Effort = model.String(p["effort"])
+	case "setThinkingLevel", "setEffort":
+		level := model.String(p["level"])
+		if level == "" {
+			level = model.String(p["effort"])
+		}
+		f.State.Effort = level
 		result = f.State
 	case "setPermissionMode":
 		f.State.PermissionMode = model.String(p["mode"])
 		result = f.State
+	case "setQueueModes":
+		if sm := model.String(p["steeringMode"]); sm != "" {
+			f.State.SteeringMode = sm
+		}
+		if fm := model.String(p["followUpMode"]); fm != "" {
+			f.State.FollowUpMode = fm
+		}
+		result = f.State
+	case "setAutoCompaction":
+		f.State.AutoCompaction = model.Bool(p["enabled"])
+		result = f.State
+	case "setProviderApiKey":
+		pid := model.String(p["providerId"])
+		for i := range f.PiConfig.Providers {
+			if f.PiConfig.Providers[i].ID == pid {
+				f.PiConfig.Providers[i].Configured = true
+				f.PiConfig.Providers[i].Source = "api_key"
+			}
+		}
+		result = f.PiConfig
+	case "logoutProvider":
+		pid := model.String(p["providerId"])
+		for i := range f.PiConfig.Providers {
+			if f.PiConfig.Providers[i].ID == pid {
+				f.PiConfig.Providers[i].Configured = false
+				f.PiConfig.Providers[i].Source = ""
+			}
+		}
+		result = f.PiConfig
+	case "reloadResources":
+		result = map[string]any{
+			"piConfig": f.PiConfig,
+			"commands": fixtureCommands(),
+			"models":   f.Models,
+			"state":    f.State,
+		}
 	case "listTasks":
 		result = []model.Task{{ID: "t1", Title: "读取改动文件", Status: "done"}, {ID: "t2", Title: "运行构建", Status: "done"}, {ID: "t3", Title: "整理结论", Status: "running"}}
-	case "getCapabilities":
-		result = model.Capabilities{Agents: []string{"explore", "review"}, Skills: []model.Skill{}}
 	case "sendPrompt":
 		result = map[string]string{"sessionId": "test-run"}
 	case "importAttachments":
@@ -108,10 +129,10 @@ func (f *fixtureClient) Request(_ context.Context, method string, params any, ta
 			case ".mp4":
 				kind, mime = "video", "video/mp4"
 			}
-			files = append(files, model.Attachment{AssetID: fmt.Sprintf("%064x", i+1), Name: basename(path), Kind: kind, MIME: mime, Size: 512})
+			files = append(files, model.Attachment{AssetID: strings.Repeat(string(rune('1'+(i%9))), 64), Name: basename(path), Kind: kind, MIME: mime, Size: 512})
 		}
 		result = files
-	case "cancelTurn", "resolveApproval", "clearAlwaysAllow":
+	case "cancelTurn", "resolveApproval", "clearAlwaysAllow", "respondExtensionUI":
 		result = true
 	case "renameSession", "pinSession", "deleteSession":
 		id := model.String(p["sessionId"])
@@ -129,45 +150,6 @@ func (f *fixtureClient) Request(_ context.Context, method string, params any, ta
 			}
 		}
 		result = f.Sessions
-	case "setDefaultModel":
-		f.Config.DefaultModel = model.String(p["model"])
-		result = f.Config
-	case "saveService":
-		raw, _ := json.Marshal(p["service"])
-		var service model.Service
-		_ = json.Unmarshal(raw, &service)
-		if service.ID == "" {
-			service.ID = "fixture-service"
-		}
-		found := false
-		for i := range f.Config.Services {
-			if f.Config.Services[i].ID == service.ID {
-				f.Config.Services[i] = service
-				found = true
-			}
-		}
-		if !found {
-			f.Config.Services = append(f.Config.Services, service)
-		}
-		service.APIKey = ""
-		result = f.Config
-	case "deleteService":
-		id := model.String(p["id"])
-		for i := range f.Config.Services {
-			if f.Config.Services[i].ID == id {
-				f.Config.Services = append(f.Config.Services[:i], f.Config.Services[i+1:]...)
-				break
-			}
-		}
-		result = f.Config
-	case "testServiceConnection":
-		result = map[string]any{"message": "连接成功", "models": []model.ServiceModel{}}
-	case "fetchServiceModels":
-		result = map[string]any{"models": []model.ServiceModel{{ModelID: "test-model", Name: "Test model", ContextWindow: 200000, MaxOutput: 8192}}, "message": "已连接，发现 1 个模型"}
-	case "refreshMcp":
-		result = model.Discovery{}
-	case "saveAgent", "deleteAgent", "setAgentEnabled":
-		result = f.Config.Agents
 	case "readArtifact":
 		result = map[string]any{"text": "完整归档输出\n", "total": 7, "hasMore": false}
 	case "runSlash":
@@ -196,31 +178,57 @@ func (fixtureFiles) StageAll(context.Context, string) error        { return nil 
 func (fixtureFiles) Unstage(context.Context, string, string) error { return nil }
 
 func fixturePaths() []string {
-	return []string{"desktop/src/App.tsx", "desktop/src/styles/index.css", "desktop/src/components/Sidebar.tsx", "desktop/src/components/feed/SessionFeed.tsx", "desktop/src/components/work/WorkPanel.tsx", "desktop/bridge.py", "README.md"}
+	return []string{"desktop/native/shell.go", "desktop/native/composer.go", "desktop/native/theme.go", "desktop/pi-sidecar/src/router.ts", "README.md"}
 }
 func fixtureChanges() []model.Change {
-	return []model.Change{{Path: "desktop/src/App.tsx", Status: " M", Additions: 12, Deletions: 3}, {Path: "desktop/src/styles/index.css", Status: "??", Additions: 40}, {Path: "desktop/src/components/Sidebar.tsx", Status: "M ", Additions: 5, Deletions: 5}}
+	return []model.Change{{Path: "desktop/native/shell.go", Status: " M", Additions: 12, Deletions: 3}, {Path: "desktop/native/composer.go", Status: "??", Additions: 40}, {Path: "desktop/pi-sidecar/src/router.ts", Status: "M ", Additions: 5, Deletions: 5}}
 }
 func fixtureCommands() []model.Command {
-	return []model.Command{{Name: "/help", Usage: "/help", Summary: "查看命令"}, {Name: "/operator", Usage: "/operator <任务>", Summary: "子代理编排"}, {Name: "/model", Usage: "/model <模型>", Summary: "切换模型"}, {Name: "/effort", Usage: "/effort <强度>", Summary: "思考强度"}, {Name: "/permissions", Usage: "/permissions <模式>", Summary: "权限模式"}, {Name: "/new", Summary: "新建任务"}, {Name: "/clear", Summary: "清空视图"}, {Name: "/compact", Summary: "压缩上下文"}, {Name: "/resume", Summary: "恢复会话"}, {Name: "/continue", Summary: "继续任务"}, {Name: "/skill", Summary: "加载技能"}}
+	return []model.Command{{Name: "/help", Usage: "/help", Summary: "查看命令"}, {Name: "/model", Usage: "/model <模型>", Summary: "切换模型"}, {Name: "/effort", Usage: "/effort <强度>", Summary: "思考强度"}, {Name: "/new", Summary: "新建任务"}, {Name: "/clear", Summary: "清空视图"}, {Name: "/compact", Summary: "压缩上下文"}, {Name: "/resume", Summary: "恢复会话"}, {Name: "/continue", Summary: "继续任务"}, {Name: "/skill", Summary: "加载技能"}}
 }
 func fixtureDiff() string {
-	return "diff --git a/desktop/src/App.tsx b/desktop/src/App.tsx\n--- a/desktop/src/App.tsx\n+++ b/desktop/src/App.tsx\n@@ -12,3 +12,4 @@\n export default function App() {\n-  const [theme] = useState(\"dark\")\n+  const [theme, setTheme] = useState(\"system\")\n+  // Follow the system appearance\n }"
+	return "diff --git a/desktop/native/shell.go b/desktop/native/shell.go\n--- a/desktop/native/shell.go\n+++ b/desktop/native/shell.go\n@@ -12,3 +12,4 @@\n func theme() {\n-\tdark := true\n+\tmode := \"system\"\n+\t// Follow the system appearance\n }"
+}
+
+func fixturePiConfig() model.PiConfig {
+	return model.PiConfig{
+		AgentDir:             `C:\Users\you\.pi\agent`,
+		DefaultProvider:      "anthropic",
+		DefaultModel:         "claude-sonnet-4-6",
+		DefaultThinkingLevel: "medium",
+		AutoCompaction:       true,
+		SteeringMode:         "one-at-a-time",
+		FollowUpMode:         "one-at-a-time",
+		Providers: []model.ProviderAuthInfo{
+			{ID: "anthropic", Name: "Anthropic", Configured: true, Source: "api_key", HasApiKeyAuth: true, HasOAuthAuth: true, ModelCount: 6},
+			{ID: "openai", Name: "OpenAI", Configured: false, HasApiKeyAuth: true, ModelCount: 8},
+		},
+		Resources: model.PiResources{
+			Extensions:   []model.PiExtension{{Name: "pi-git", Path: `C:\Users\you\.pi\agent\extensions\pi-git`, Source: "global", Tools: []string{"git_status"}, Commands: []string{"/git"}}},
+			Skills:       []model.PiSkill{{Name: "frontend-design", Description: "Build polished interfaces.", Path: `C:\Users\you\.pi\agent\skills\frontend-design\SKILL.md`, Source: "global"}},
+			Prompts:      []model.PiPromptTemplate{{Name: "review", Description: "Review uncommitted changes.", Path: `C:\Users\you\.pi\agent\prompts\review.md`}},
+			ContextFiles: []string{`C:\Users\you\.pi\agent\AGENTS.md`},
+		},
+	}
 }
 
 func loadFixture(d *desktop, page string) {
 	d.updates = &fixtureUpdates{checks: true}
 	now := time.Now()
-	root := "D:\\miniclaudecode"
+	root := `D:\pi-workspace`
 	sessions := []model.Session{
 		{ID: "audit", Title: "审查工作区的未提交改动", Workspace: root, Status: "completed", CreatedAt: now.Add(-time.Hour).Format(time.RFC3339), UpdatedAt: now.Add(-10 * time.Minute).Format(time.RFC3339)},
 		{ID: "bridge", Title: "完善 Agent 事件流与任务进度", Workspace: root, Status: "completed", CreatedAt: now.Add(-24 * time.Hour).Format(time.RFC3339), UpdatedAt: now.Add(-24 * time.Hour).Format(time.RFC3339), Pinned: true},
 		{ID: "terminal", Title: "排查终端输出的刷新问题", Workspace: root, Status: "paused", CreatedAt: now.Add(-48 * time.Hour).Format(time.RFC3339), UpdatedAt: now.Add(-48 * time.Hour).Format(time.RFC3339)},
 	}
-	models := []model.Model{{ID: "fake", Provider: "offline", Available: true}, {ID: "deepseek/deepseek-v4.1-flash", Provider: "commandcode", Available: true, SupportsEffort: true}, {ID: "claude-sonnet-4-6", Provider: "anthropic"}}
+	models := []model.Model{
+		{ID: "fake", Name: "fake", Provider: "offline", Available: true, InputCapabilities: model.ModelCapabilities{Images: true, PDF: true, Audio: true, Video: true}},
+		{ID: "anthropic/claude-sonnet-4-6", Name: "Claude Sonnet 4.6", Provider: "anthropic", Available: true, SupportsEffort: true, InputCapabilities: model.ModelCapabilities{Images: true, PDF: true}},
+		{ID: "openai/gpt-5", Name: "GPT-5", Provider: "openai", Available: false, SupportsEffort: true},
+	}
 	state := initialState()
 	state.Model = "fake"
-	state.Branch = "wt/ui-v3"
+	state.Branch = "main"
 	state.ContextTokens = 18400
 	state.Breakdown = map[string]int{"system": 6200, "tools": 9800, "messages": 2400}
 	state.Usage = &model.Usage{Input: 42000, Output: 3100, CacheRead: 38600, Available: true}
@@ -233,26 +241,33 @@ func loadFixture(d *desktop, page string) {
 			{Round: 2, Input: 24000, Output: 1700, Cached: 22400, Available: true, Seconds: ptr(1.8), FirstTokenSeconds: ptr(0.34), GenerationSeconds: ptr(1.46), TPS: ptr(84.2)},
 		},
 	}
-	assistant := "### 审查结果\n\n已检查事件流与界面更新，主要涉及以下文件：\n\n- `App.tsx`：流式消息按批更新，降低渲染频率。\n- `WorkPanel.tsx`：切换文件时丢弃过期的读取结果。\n\n```tsx\nconst active = useRef(true)\nif (active.current) setContent(result)\n```\n\n| 文件 | 结论 |\n| --- | --- |\n| App.tsx | 通过 |\n\n建议继续检查**连续切换工作区**时的任务状态。"
+	assistant := "### 审查结果\n\n已检查事件流与界面更新，主要涉及以下文件：\n\n- `shell.go`：流式消息按批更新，降低渲染频率。\n- `work.go`：切换文件时丢弃过期的读取结果。\n\n```go\nversion := v.refreshVersion\nv.Changes = changes\n```\n\n| 文件 | 结论 |\n| --- | --- |\n| shell.go | 通过 |\n\n建议继续检查**连续切换工作区**时的任务状态。"
 	items := []*model.FeedItem{
-		{ID: "user-1", Kind: "user", Text: "帮我审查 @desktop/src/App.tsx 的改动，重点关注事件流与界面交互。", StartedAt: now.Add(-12 * time.Minute)},
-		{ID: "c1", Kind: "tool", Name: "read", Args: map[string]any{"path": "desktop/src/App.tsx"}, Output: "1\texport default function App() {", Success: true},
-		{ID: "c2", Kind: "tool", Name: "grep", Args: map[string]any{"pattern": "useState", "path": "desktop/src"}, Output: "desktop/src/App.tsx:12: useState", Success: true},
-		{ID: "c3", Kind: "tool", Name: "edit", Args: map[string]any{"path": "desktop/src/App.tsx", "old_text": `const [theme] = useState("dark")`, "new_text": "const [theme, setTheme] = useState(\"system\")\n// Follow the system appearance"}, Output: "edited desktop/src/App.tsx", Success: true},
-		{ID: "c4", Kind: "tool", Name: "bash", Args: map[string]any{"command": "npm run build"}, Output: "> tsc --noEmit && vite build\n✓ built in 3.2s", Success: true},
+		{ID: "user-1", Kind: "user", Text: "帮我审查 @desktop/native/shell.go 的改动，重点关注事件流与界面交互。", StartedAt: now.Add(-12 * time.Minute)},
+		{ID: "c1", Kind: "tool", Name: "read", Args: map[string]any{"path": "desktop/native/shell.go"}, Output: "1\tpackage main", Success: true},
+		{ID: "c2", Kind: "tool", Name: "grep", Args: map[string]any{"pattern": "sidebar", "path": "desktop/native"}, Output: "desktop/native/shell.go:612: sidebar", Success: true},
+		{ID: "c3", Kind: "tool", Name: "edit", Args: map[string]any{"path": "desktop/native/shell.go", "old_text": `dark := true`, "new_text": "mode := \"system\"\n// Follow the system appearance"}, Output: "edited desktop/native/shell.go", Success: true},
+		{ID: "c4", Kind: "tool", Name: "bash", Args: map[string]any{"command": "go test ./..."}, Output: "PASS\nok\tpi.desktop\t1.8s", Success: true},
 		{ID: "assistant-1", Kind: "assistant", Text: assistant},
 	}
-	config := model.Configuration{Services: []model.Service{{ID: "commandcode", Name: "CommandCode", BaseURL: "https://api.commandcode.ai/provider/v1", APIStyle: "openai", Enabled: true, HasAPIKey: true, Models: []model.ServiceModel{{ModelID: "deepseek/deepseek-v4.1-flash", Name: "DeepSeek", ContextWindow: 200000, MaxOutput: 8192, SupportsEffort: true}}}}, Agents: []model.Agent{{Name: "explore", Label: "探索者", Description: "调查项目结构、定位文件与实现。", Instructions: "检查项目并报告证据。", Builtin: true, Enabled: true, Tools: []string{"read", "ls", "grep"}}, {Name: "review", Label: "代码审查员", Description: "检查改动中的问题与回归。", Builtin: true, Enabled: true}}}
-	d.client = &fixtureClient{State: state, Sessions: sessions, Models: models, Config: config,
-		Detail: model.Detail{Summary: sessions[0], Messages: []model.Message{{Role: "user", Content: []map[string]any{{"type": "text", "text": items[0].Text}}}, {Role: "assistant", Content: []map[string]any{{"type": "text", "text": assistant}}}}}}
+	piCfg := fixturePiConfig()
+	d.client = &fixtureClient{
+		State: state, Sessions: sessions, Models: models, PiConfig: piCfg,
+		Detail: model.Detail{
+			Summary: sessions[0],
+			Messages: []model.Message{
+				{Role: "user", Content: []map[string]any{{"type": "text", "text": items[0].Text}}},
+				{Role: "assistant", Content: []map[string]any{{"type": "text", "text": assistant}}},
+			},
+		},
+	}
 	d.files = fixtureFiles{}
 	d.root = root
 	d.recent = []string{root}
 	d.sessions = sessions
 	d.models = models
-	d.models[0].InputCapabilities = model.ModelCapabilities{Images: true, PDF: true, Audio: true, Video: true}
 	d.commands = fixtureCommands()
-	d.config = config
+	d.piConfig = piCfg
 	v := d.current()
 	v.Workspace = root
 	v.State = state
@@ -266,22 +281,15 @@ func loadFixture(d *desktop, page string) {
 		v.SessionID = "audit"
 		v.Busy = true
 		v.StartedAt = now.Add(-5 * time.Second)
-		v.Items = []*model.FeedItem{items[0], {ID: "reasoning-example", Kind: "reasoning", Pending: true, StartedAt: v.StartedAt, Text: "先检查事件流从接口到界面的路径，确认每个片段都进入对应会话。\n\n将思考内容与最终回答分开展示，完成后保留折叠入口，避免长文本挤占对话区域。\n\n接下来核对会话恢复和取消操作，确保不会把一个会话的片段显示到另一个会话。"}}
+		v.Items = []*model.FeedItem{items[0], {ID: "reasoning-example", Kind: "reasoning", Pending: true, StartedAt: v.StartedAt, Text: "先检查事件流从接口到界面的路径，确认每个片段都进入对应会话。\n\n将思考内容与最终回答分开展示，完成后保留折叠入口，避免长文本挤占对话区域。"}}
 		v.rebuildRows()
 	case page == "model-menu":
 		v.State.Model = models[1].ID
 		v.State.Effort = "high"
 		d.modelOpen = true
-	case page == "permission-menu":
-		d.permissionOpen = true
 	case page == "collapsed":
 		d.preferences.LeftCollapsed = true
 		d.preferences.RightCollapsed = true
-	case page == "settings-empty":
-		d.models = nil
-		d.config.Services = nil
-		v.State.Model = ""
-		d.settings = &settingsState{Tab: "model", Budget: [3]string{"0", "0", "0"}, OpenModels: map[int]bool{}}
 	case page == "conversation" || page == "approval" || page == "handoff":
 		v.SessionID = "audit"
 		v.State.SessionID = "audit"
@@ -292,19 +300,18 @@ func loadFixture(d *desktop, page string) {
 			v.Tasks = []model.Task{{ID: "t1", Title: "读取改动文件", Status: "done"}, {ID: "t2", Title: "运行构建", Status: "done"}, {ID: "t3", Title: "整理结论", Status: "running"}}
 			v.Open["group-"+v.Rows[1].ID] = true
 			v.Open["tool-c3"] = true
-			v.State.Model = "deepseek/deepseek-v4.1-flash"
+			v.State.Model = models[1].ID
 			v.State.Effort = "high"
-			v.State.PermissionMode = "accept_edits"
 			bg := newConversation("bridge", root, initialState())
 			bg.SessionID = "bridge"
 			bg.Busy = true
 			bg.State.Branch = "wt/bridge-bench"
-			bg.Changes = []model.Change{{Path: "agent/bridge.rs", Status: " M", Additions: 64, Deletions: 11}}
+			bg.Changes = []model.Change{{Path: "desktop/pi-sidecar/src/router.ts", Status: " M", Additions: 64, Deletions: 11}}
 			d.views["bridge"] = bg
 			if page == "handoff" {
 				v.append(&model.FeedItem{
 					ID: "delegate-1", Kind: "tool", Name: "delegate", Success: true,
-					Args:           map[string]any{"kind": "UI-Token-Auditor", "task": "校验 4 套主题预设在 100% / 150% DPI 下的对比度"},
+					Args:           map[string]any{"kind": "UI-Token-Auditor", "task": "校验主题对比度"},
 					ChildSessionID: "bridge",
 					ChildStatus:    "completed",
 					ChildProgress:  []model.ChildStep{{ID: "s1", Name: "read", Status: "completed"}},
@@ -314,43 +321,21 @@ func loadFixture(d *desktop, page string) {
 		if page == "approval" {
 			v.Busy = true
 			v.StartedAt = now.Add(-5 * time.Second)
-			v.append(&model.FeedItem{ID: "approval-1", Kind: "approval", Name: "edit", Args: map[string]any{"path": "desktop/native/theme.go", "old_text": "t.Radius = 10\nApp: h(\"#1f1e1d\")", "new_text": "t.Radius = 8\nApp: h(\"#090a0d\"), Chrome: h(\"#0d0f13\")"}, ApprovalID: "approval-1", GrantRule: "edit(desktop/native/**)"})
+			v.append(&model.FeedItem{ID: "approval-1", Kind: "approval", Name: "edit", Args: map[string]any{"path": "desktop/native/theme.go", "old_text": `t.Radius = 10`, "new_text": `t.Radius = 8`}, ApprovalID: "approval-1", GrantRule: "edit(desktop/native/**)"})
 		}
 	case page == "files":
 		d.tab = 1
 		d.folders["desktop"] = true
-		d.folders["desktop/src"] = true
-		d.folders["desktop/src/components"] = true
+		d.folders["desktop/native"] = true
 	case page == "diff":
-		d.preview = &previewState{Kind: "diff", Path: "desktop/src/App.tsx", Status: " M", Text: fixtureDiff(), Diff: convertDiff(fixtureDiff()), Expanded: map[int]bool{}}
+		d.preview = &previewState{Kind: "diff", Path: "desktop/native/shell.go", Status: " M", Text: fixtureDiff(), Diff: convertDiff(fixtureDiff()), Expanded: map[int]bool{}}
 	case strings.HasPrefix(page, "settings"):
 		tab := "general"
 		if suffix := strings.TrimPrefix(page, "settings-"); suffix != page {
 			tab = suffix
 		}
-		d.settings = &settingsState{Tab: tab, Budget: [3]string{"0", "0", "0"}, OpenModels: map[int]bool{}}
-		if tab == "instructions" {
-			a := instructionsDraft{Path: "C:\\Users\\you\\.minicode\\AGENTS.md", Content: "Use clear, concise answers.\nVerify changes before finishing.", Exists: true}
-			a.Saved = a.Content
-			d.settings.Instructions = &a
-			d.client.(*fixtureClient).Instructions = a
-		}
-		if tab == "skills" || tab == "mcp" || tab == "plugins" {
-			catalog := fixtureLocalExtensions()
-			d.settings.Extensions = &extensionsSettingsState{Scope: "all", Catalog: catalog}
-			d.client.(*fixtureClient).Local = catalog
-		}
+		d.settings = &settingsState{Tab: tab}
 	}
-}
-
-func fixtureLocalExtensions() localExtensions {
-	return localExtensions{Entries: []localExtension{
-		{ID: "skill-a", Kind: "skill", Name: "frontend-design", Description: "Build interfaces with a consistent visual style and accessible controls.", Scope: "global", Source: "Agents", Path: "C:\\Users\\you\\.agents\\skills\\frontend-design\\SKILL.md", Supported: true, Enabled: true},
-		{ID: "skill-b", Kind: "skill", Name: "project-review", Description: "Review the current project's changes and report concrete findings.", Scope: "project", Source: "Claude", Path: "D:\\project\\.claude\\skills\\project-review\\SKILL.md", Supported: true},
-		{ID: "mcp-a", Kind: "mcp", Name: "context7", Description: "Read library documentation.", Scope: "global", Source: "Agents", Path: "C:\\Users\\you\\.agents\\servers\\context7.json", Detail: "http", Supported: true},
-		{ID: "plugin-a", Kind: "plugin", Name: "documentation", Description: "Local documentation skills and tools.", Scope: "global", Source: "Codex", Path: "C:\\Users\\you\\.codex\\plugins\\cache\\documentation\\plugin.json", Supported: true, Detail: "Skills: docs; MCP: search"},
-		{ID: "plugin-b", Kind: "plugin", Name: "runtime-hooks", Description: "Plugin requiring another application's runtime.", Scope: "project", Source: "Claude", Path: "D:\\project\\.claude\\plugins\\runtime-hooks\\plugin.json", Status: "unsupported"},
-	}}
 }
 
 type fixtureUpdates struct {

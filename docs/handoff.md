@@ -38,15 +38,7 @@
 
 ## 3. 下一步待办重点（按优先级建议）
 
-1. **继续清理 `desktop/native/` 内部的旧 MiniCode 残留代码与测试**
-   - 仍留在 `desktop/native/` 但已不再被主路径使用的旧文件/代码段：
-     - `extensions_settings.go`、`instructions_settings.go`、`legacy_preferences.go`、`choices.go` 中的 `permissionChoice`、以及 `settings.go` 下半部分原有的服务商定价/子助手编辑函数。
-     - `internal/model/types.go` 中为兼容旧测试暂留的 `Configuration`、`Service`、`ServiceModel`、`Agent`、`Budget`、`Discovery`、`Capabilities` 字段。
-     - Go 模块名与配置：`desktop/native/go.mod` 当前模块名仍为 `minicode.desktop`，`mygo.json` 与 `updates.go` / `localization.go` 中仍有旧产品名与旧配置字段，待统一重命名与清理。
-     - 一批旧的 `*_test.go`（如 `approval_state_test.go`、`connection_probe_test.go`、`credential_import_test.go`、`extensions_settings_test.go`、`permission_options_test.go`、`responses_pricing_test.go`、`ui_test.go`、`ui_v3_test.go` 等）仍面向旧 MiniCode 设置与布局，建议按新 Pi 架构裁撤或重写为高价值测试。
-2. **评估并升级 MyGo 版本**
-   - 用户反馈当前 vendored 的 `github.com/egoist/mygo`（`0.5.5`）版本偏老；升级前请先确认目标版本 API 变更（尤其是 `ui`、`Window`、`TitleBar`、`DialogBase`、`PopoverBase` 和 `updater/native`）。
-3. **UI 细节打磨与 v2 特性**
+1. **UI 细节打磨与 v2 特性**
    - 右侧工作台目前仍保留原 4 个 Tab（`改动 / 文件 / 终端 / 任务`），Pi 默认无内置任务表，可考虑精简「任务」Tab 或改为会话统计 / 会话树入口。
    - v2 规划项：可视化会话树（`/tree` 分支导航与切换）、自定义 `models.json` 编辑、Pi Package 安装管理。
    - 用真实已配置模型跑完整多轮对话、工具 Diff、图片附件、`steer/followUp` 与扩展 `extension_ui_request` 端到端手测。

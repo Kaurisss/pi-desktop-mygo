@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"minicode.desktop/internal/bridge"
+	"pi.desktop/internal/bridge"
 	"os"
 	"testing"
 	"time"

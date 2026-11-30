@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"minicode.desktop/internal/content"
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/content"
+	"pi.desktop/internal/model"
 )
 
 type measurement struct {

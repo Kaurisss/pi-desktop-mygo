@@ -15,8 +15,8 @@ import (
 	"github.com/yuin/goldmark/extension"
 	east "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/text"
-	"minicode.desktop/internal/content"
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/content"
+	"pi.desktop/internal/model"
 )
 
 type inline struct {

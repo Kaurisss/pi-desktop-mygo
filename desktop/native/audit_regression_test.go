@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"minicode.desktop/internal/bridge"
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/bridge"
+	"pi.desktop/internal/model"
 )
 
 type auditRequester func(context.Context, string, any, any) error

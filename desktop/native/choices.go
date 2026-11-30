@@ -7,55 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Both permission surfaces use the same left-aligned radio row.
-func permissionChoice(c *ui.Context, p palette, value string, index int, compact bool) ui.Element {
-	option := permissionOptions[index]
-	selected := value
-	row := ui.RadioBase(c, &selected, option.Value).Label(tr(option.Label)).Description(tr(option.Detail)).
-		FillWidth().Justify(ui.Start).Padding(12, 14).Gap(12).Radius(10).Border(1, p.BorderSubtle).Transition(fastMotion)
-	if compact {
-		row.Border(0, ui.Transparent).Padding(10).Radius(7)
-	}
-	active := value == option.Value
-	if active {
-		row.Background(p.Elevated).BorderColor(p.BorderStrong)
-		if !compact {
-			row.Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.06))
-		} else {
-			row.Background(p.Active)
-		}
-	} else if row.Hovered() {
-		row.Background(p.Hover)
-	}
-	row.Children(func() {
-		name := []string{"Shield", "ShieldCheck", "ShieldOff"}[index]
-		color := p.Text3
-		if active {
-			color = p.Text
-		}
-		ui.Box(c).Size(30, 30).Shrink(0).Radius(7).Background(p.Subtle).Border(1, p.BorderSubtle).Center().Children(func() {
-			icon(c, name, 15, color)
-		})
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(4).Children(func() {
-			ui.Text(c, tr(option.Label)).TextAlign(ui.Start).FontSize(p.font(fontBody)).FontWeight(600)
-			muted(c, p, option.Detail).TextAlign(ui.Start).FontSize(p.font(fontCaption)).LineHeight(1.5)
-		})
-		ring := p.BorderStrong
-		if active {
-			ring = p.Ink
-		}
-		ui.Box(c).Size(18, 18).Shrink(0).Radius(99).Border(1.5, ring).Center().Transition(fastMotion).Children(func() {
-			dot := ui.Box(c).Size(8, 8).Radius(99).Background(p.Ink)
-			pose := ui.Pose{Scale: 0.2, Fade: 1}
-			if active {
-				pose = ui.Pose{Scale: 1}
-			}
-			dot.AnimatePose(pose, pressMotion)
-		})
-	})
-	return row
-}
-
 type effortSliderState struct {
 	Value    float64
 	External string

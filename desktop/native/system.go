@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
-	"minicode.desktop/internal/workspace"
+	"pi.desktop/internal/workspace"
 )
 
 func resolveWorkspace(root, path string) (string, error) { return workspace.Resolve(root, path) }
@@ -49,19 +49,6 @@ func (d *desktop) chooseWorkspace() {
 				d.workspaceExists[workspaceKey(root)] = true
 			}
 			d.newSession(root)
-		})
-	}()
-}
-
-func (d *desktop) chooseAcceptance(s *settingsState) {
-	go func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: d.window, Title: tr("选择验收配置"), Filters: []mygo.FileFilter{{Name: "YAML acceptance", Extensions: []string{"yaml", "yml"}}}})
-		d.schedule(func() {
-			if err != nil {
-				s.Error = err.Error()
-			} else if len(paths) > 0 {
-				s.Acceptance = paths[0]
-			}
 		})
 	}()
 }

@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"minicode.desktop/internal/bridge"
+	"pi.desktop/internal/bridge"
 )
 
 // SEC1: the workspace trust request is a trust question, not a tool approval
@@ -52,7 +52,7 @@ func TestProtocolMismatchIsAHintAndUnknownEventsAreIgnored(t *testing.T) {
 	for _, c := range []struct {
 		version, minClient int
 		tone               string
-	}{{2, 2, ""}, {0, 0, ""}, {1, 0, "error"}, {2, 3, "error"}, {3, 2, "warning"}} {
+	}{{2, 2, ""}, {3, 3, ""}, {0, 0, ""}, {1, 0, "error"}, {3, 4, "error"}, {4, 3, "warning"}} {
 		if message, tone := protocolProblem(c.version, c.minClient); tone != c.tone || (tone != "") != (message != "") {
 			t.Fatalf("protocolProblem(%d, %d) = %q, %q", c.version, c.minClient, message, tone)
 		}

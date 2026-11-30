@@ -1,7 +1,7 @@
 package main
 
 import (
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/model"
 	"reflect"
 	"strings"
 	"testing"

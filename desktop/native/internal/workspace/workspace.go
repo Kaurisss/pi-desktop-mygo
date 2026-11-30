@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/model"
 )
 
 const PreviewLimit = 1 << 20

@@ -34,37 +34,6 @@ type Model struct {
 	InputCapabilities ModelCapabilities `json:"capabilities"`
 }
 
-type ModelPricing struct {
-	Input      float64 `json:"input"`
-	Output     float64 `json:"output"`
-	CacheRead  float64 `json:"cacheRead"`
-	CacheWrite float64 `json:"cacheWrite"`
-}
-
-type ServiceModel struct {
-	ModelID           string            `json:"modelId"`
-	Name              string            `json:"name"`
-	ContextWindow     int               `json:"contextWindow"`
-	MaxOutput         int               `json:"maxOutputTokens"`
-	SupportsEffort    bool              `json:"supportsEffort"`
-	ParameterCompat   map[string]any    `json:"parameterCompat,omitempty"`
-	InputCapabilities ModelCapabilities `json:"capabilities"`
-	Pricing           *ModelPricing     `json:"pricing,omitempty"`
-}
-
-type Service struct {
-	Revision  uint64         `json:"revision,omitempty"`
-	ID        string         `json:"id"`
-	Name      string         `json:"name"`
-	BaseURL   string         `json:"baseUrl"`
-	APIStyle  string         `json:"apiStyle"`
-	APIKey    string         `json:"apiKey"`
-	HasAPIKey bool           `json:"hasApiKey"`
-	Enabled   bool           `json:"enabled"`
-	Builtin   bool           `json:"builtin"`
-	Models    []ServiceModel `json:"models"`
-}
-
 type ModelCapabilities struct {
 	Images bool `json:"images"`
 	PDF    bool `json:"pdf"`
@@ -92,26 +61,6 @@ type Attachment struct {
 	Name    string `json:"name"`
 	MIME    string `json:"mime_type"`
 	Size    int    `json:"size"`
-}
-
-type Agent struct {
-	Revision     uint64   `json:"revision,omitempty"`
-	OriginalName string   `json:"originalName,omitempty"`
-	Name         string   `json:"name"`
-	Label        string   `json:"label"`
-	Description  string   `json:"description"`
-	Instructions string   `json:"instructions"`
-	Tools        []string `json:"tools"`
-	InheritTools bool     `json:"inheritTools"`
-	Builtin      bool     `json:"builtin"`
-	Enabled      bool     `json:"enabled"`
-}
-
-type Configuration struct {
-	Version      uint64    `json:"version,omitempty"`
-	Services     []Service `json:"services"`
-	Agents       []Agent   `json:"agents"`
-	DefaultModel string    `json:"defaultModel"`
 }
 
 type Usage struct {
@@ -144,12 +93,6 @@ type Statistics struct {
 	LastTPS      *float64      `json:"lastTps"`
 	Samples      []UsageSample `json:"samples"`
 	Cost         *float64      `json:"cost"`
-}
-
-type Budget struct {
-	MaxRounds      int     `json:"max_rounds"`
-	MaxTotalTokens int     `json:"max_total_tokens"`
-	MaxSeconds     float64 `json:"max_seconds"`
 }
 
 type StatusEntry struct {
@@ -274,13 +217,11 @@ type State struct {
 	Breakdown        map[string]int `json:"contextBreakdown"`
 	Usage            *Usage         `json:"usage"`
 	Statistics       *Statistics    `json:"statistics"`
-	ActiveModel      string         `json:"activeModel"`
-	PendingSettings  bool           `json:"pendingSettings"`
-	Budget           Budget         `json:"budget"`
-	Acceptance       string         `json:"acceptance"`
-	AlwaysAllow      []string       `json:"alwaysAllow"`
-	StatusItems      []StatusEntry  `json:"statusItems,omitempty"`
-	Widgets          []WidgetEntry  `json:"widgets,omitempty"`
+	ActiveModel     string        `json:"activeModel"`
+	PendingSettings bool          `json:"pendingSettings"`
+	AlwaysAllow     []string      `json:"alwaysAllow"`
+	StatusItems     []StatusEntry `json:"statusItems,omitempty"`
+	Widgets         []WidgetEntry `json:"widgets,omitempty"`
 }
 
 type Command struct {
@@ -288,47 +229,6 @@ type Command struct {
 	Usage   string `json:"usage"`
 	Summary string `json:"summary"`
 	Source  string `json:"source,omitempty"`
-}
-
-type Skill struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Origin      string `json:"origin"`
-	Active      bool   `json:"active"`
-}
-
-type Plugin struct {
-	Name    string   `json:"name"`
-	Version string   `json:"version"`
-	Enabled bool     `json:"enabled"`
-	Digest  string   `json:"digest"`
-	Path    string   `json:"path"`
-	Skills  bool     `json:"skills"`
-	Agents  bool     `json:"agents"`
-	Servers []string `json:"servers"`
-}
-
-type Capabilities struct {
-	Skills  []Skill  `json:"skills"`
-	Plugins []Plugin `json:"plugins"`
-	MCP     []struct {
-		Name   string `json:"name"`
-		Plugin string `json:"plugin"`
-	} `json:"mcp"`
-	Agents           []string `json:"agents"`
-	AgentDefinitions []Agent  `json:"agentDefinitions"`
-}
-
-type Discovery struct {
-	Servers []struct {
-		Server     string  `json:"server"`
-		Protocol   *string `json:"protocol"`
-		Version    *string `json:"server_version"`
-		Error      *string `json:"error"`
-		StderrTail string  `json:"stderr_tail,omitempty"`
-		LogPath    string  `json:"log_path,omitempty"`
-	} `json:"servers"`
-	Tools []string `json:"tools"`
 }
 
 type Change struct {

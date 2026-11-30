@@ -11,7 +11,7 @@ import (
 
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
-	"minicode.desktop/internal/model"
+	"pi.desktop/internal/model"
 )
 
 type suggestion struct{ Value, Detail, Kind string }
@@ -24,11 +24,6 @@ type completionState struct {
 
 var mentionPattern = regexp.MustCompile(`(?:^|\s)@([^\s@]*)$`)
 
-var permissionOptions = []struct{ Value, Label, Detail string }{
-	{"default", "逐项确认", "每一次写入、编辑和命令执行都需要你批准。"},
-	{"accept_edits", "自动编辑", "自动批准文件编辑，终端命令仍需确认。"},
-	{"bypass", "全部允许", "自动执行所有工具，请确认工作区与工具可信。"},
-}
 var effortOptions = []struct{ Value, Label string }{
 	{"off", "关闭"}, {"minimal", "极低"}, {"low", "低"}, {"medium", "中"}, {"high", "高"}, {"xhigh", "极高"},
 }
@@ -116,16 +111,12 @@ func (d *desktop) suggestions(v *conversation, caret int) *completionState {
 				for _, e := range effortOptions {
 					items = append(items, suggestion{e.Value, tr("思考强度"), "value"})
 				}
-			case "/permissions":
-				for _, p := range permissionOptions {
-					items = append(items, suggestion{p.Value, p.Label, "value"})
-				}
 			case "/resume":
 				for _, s := range d.sessions[:min(30, len(d.sessions))] {
 					items = append(items, suggestion{s.ID, s.Title, "value"})
 				}
 			case "/skill":
-				for _, s := range v.Capabilities.Skills {
+				for _, s := range d.piConfig.Resources.Skills {
 					items = append(items, suggestion{s.Name, s.Description, "value"})
 				}
 			}
