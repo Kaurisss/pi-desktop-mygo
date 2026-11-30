@@ -1,0 +1,25 @@
+# Dependencies & build outputs
+**/node_modules/
+/desktop/pi-sidecar/dist/
+/output/
+*.exe
+*.tmp
+*.log
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+
+# Local secrets & user runtime state
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+desktop-config.json
+provider_config.json
+.pi/
+.minicode/
+.zcode/
+.claude/
+.codex/
