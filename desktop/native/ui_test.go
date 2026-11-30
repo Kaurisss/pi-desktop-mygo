@@ -120,11 +120,11 @@ func TestPanelControlsAndWorkToolbar(t *testing.T) {
 	}
 	r.d.preferences.RightCollapsed = true
 	r.ui.Frame()
-	rect, ok = r.ui.Find("展开工作区")
+	rect, ok = r.ui.Find("显示标签页")
 	if !ok || rect.X < 1400 {
 		t.Fatalf("work toggle missing on right: %+v", rect)
 	}
-	click(t, r.ui, "展开工作区")
+	click(t, r.ui, "显示标签页")
 	if r.d.preferences.RightCollapsed {
 		t.Fatal("work panel did not reopen")
 	}
@@ -144,8 +144,8 @@ func TestWorkPanelCollapseControlStaysInsideToolbar(t *testing.T) {
 					r.d.preferences.FontScale = fontScale
 					r.ui.Frame()
 					r.ui.Advance(time.Second)
-					collapse, ok := r.ui.Find("收拢右侧面板")
-					expand, expandOK := r.ui.Find("加宽右侧面板")
+					collapse, ok := r.ui.Find("隐藏标签页")
+					expand, expandOK := r.ui.Find("进入完整视图")
 					if !ok || !expandOK || collapse.X < 1500-width || collapse.X+collapse.W > 1492 || collapse.W < 28 || expand.X+expand.W > 1492 || expand.W < 26 {
 						t.Fatalf("toolbar controls clipped or duplicated: collapse=%+v expand=%+v", collapse, expand)
 					}
@@ -167,11 +167,11 @@ func TestWorkPanelCollapseControlStaysInsideToolbar(t *testing.T) {
 					if r.d.tab != 0 || r.d.activeWorkTabPtr().Kind != "changes" {
 						t.Fatal("tab 变更 shortcut failed")
 					}
-					click(t, r.ui, "收拢右侧面板")
+					click(t, r.ui, "隐藏标签页")
 					if !r.d.preferences.RightCollapsed {
 						t.Fatal("work panel collapse control is not clickable")
 					}
-					click(t, r.ui, "展开工作区")
+					click(t, r.ui, "显示标签页")
 					if r.d.preferences.RightCollapsed {
 						t.Fatal("work panel cannot be reopened")
 					}

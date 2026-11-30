@@ -449,10 +449,10 @@ API 密钥|API key
  秒| s
  分 | min\x20
 请选择工作区中的文件|Choose a file in the workspace
+显示标签页|Show tabs
 选择工作区|Choose workspace
 选择验收配置|Choose acceptance configuration
 无法打开文件|Cannot open file
-展开工作区|Expand workspace
 查看|View\x20
 调整面板宽度|Resize panel
 就绪|Ready
@@ -487,7 +487,7 @@ API 密钥|API key
 文件|Files
 终端|Terminal
 任务|Tasks
-收拢右侧面板|Collapse right panel
+隐藏标签页|Hide tabs
 刷新工作区|Refresh workspace
 工作区没有未提交的改动。|No uncommitted changes in this workspace.
 未提交的改动|Uncommitted changes
@@ -875,8 +875,8 @@ Agent 协议版本 %d 低于桌面端需要的 %d，请升级 Pi Sidecar。|Agen
 新标签页|New tab
 关闭标签页|Close tab
 新建标签页|New tab
-加宽右侧面板|Expand panel width
-恢复面板宽度|Restore panel width
+进入完整视图|Enter full view
+退出完整视图|Exit full view
 搜索文件或输入 URL|Search files or enter URL
 在内置浏览器打开|Open in built-in browser
 打开网页|Open webpage

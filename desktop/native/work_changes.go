@@ -823,7 +823,9 @@ func (d *desktop) workChangeDiffBody(c *ui.Context, p palette, v *conversation, 
 
 func (d *desktop) workChangesFileTree(c *ui.Context, p palette, v *conversation, scope string, changes []model.Change) {
 	treeW := float32(204)
-	if d.preferences.WorkWidth > 0 && d.preferences.WorkWidth < 520 {
+	if d.workMaximized {
+		treeW = 240
+	} else if d.preferences.WorkWidth > 0 && d.preferences.WorkWidth < 520 {
 		treeW = 168
 	}
 	nodes := buildChangeTreeNodes(changes, v.ChangesTreeCollapsed, v.ChangesFilter)

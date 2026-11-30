@@ -59,8 +59,7 @@ func (d *desktop) feedTaskStrip(c *ui.Context, p palette, v *conversation) {
 				ui.Spacer(c)
 				if iconButton(c, p, "ArrowUpRight", tr("查看任务进度")).Size(20, 20).Clicked() {
 					d.openWorkKind("tasks")
-					d.preferences.RightCollapsed = false
-					d.persist()
+					d.setRightCollapsed(false)
 				}
 			})
 			for _, task := range visible[:min(2, len(visible))] {

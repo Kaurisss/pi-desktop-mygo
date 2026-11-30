@@ -46,37 +46,43 @@ func (d *desktop) view(c *ui.Context) {
 				leftInset = 8
 			}
 			shell := ui.Row(c.Key("workspace-shell")).Grow(1).Basis(0).MinWidth(360).FillHeight().
-				Margin(0, 8, 8, leftInset).Clip().Radius(12).Border(1, p.Border).Background(p.Main)
+				Margin(0, 0, 8, leftInset).Clip().Radius(12, 0, 0, 12).Border(1, p.Border).Background(p.Main)
 			if !p.Dark {
 				shell.Shadow(0, 2, 10, -2, ui.RGBA(0, 0, 0, 0.055))
 			}
 			shell.Children(func() {
-				ui.Column(c.Key("main")).Grow(1).Basis(0).MinWidth(360).FillHeight().Clip().Background(p.Main).Children(func() {
-					v := d.current()
-					if len(v.Items) == 0 && !v.Busy && !v.Loading {
-						d.welcome(c, p)
-					} else {
-						d.header(c, p)
-						d.conversationBody(c, p)
-					}
-					if d.preferences.RightCollapsed {
-						// Single shared anchor across welcome, conversation, and loading views so
-						// "展开工作区" never shifts position and aligns identically with workTabBar.
-						ui.Row(c).Absolute().Top(0).Left(0).Right(0).Height(46).BorderWidth(0, 0, 1, 0).BorderColor(ui.Transparent).Padding(0, 10).Justify(ui.End).AlignItems(ui.Center).PassThrough().Children(func() {
-							if iconButton(c, p, "PanelRightOpen", tr("展开工作区")).Size(30, 30).Clicked() {
-								d.preferences.RightCollapsed = false
-								d.persist()
-							}
-						})
-					}
-				})
+				fullWork := !d.preferences.RightCollapsed && d.workMaximized
+				if !fullWork {
+					ui.Column(c.Key("main")).Grow(1).Basis(0).MinWidth(360).FillHeight().Clip().Background(p.Main).Children(func() {
+						v := d.current()
+						if len(v.Items) == 0 && !v.Busy && !v.Loading {
+							d.welcome(c, p)
+						} else {
+							d.header(c, p)
+							d.conversationBody(c, p)
+						}
+						if d.preferences.RightCollapsed {
+							// Single shared anchor across welcome, conversation, and loading views so
+							// "显示标签页" never shifts position and aligns identically with workTabBar.
+							ui.Row(c).Absolute().Top(0).Left(0).Right(0).Height(46).BorderWidth(0, 0, 1, 0).BorderColor(ui.Transparent).Padding(0, 10).Justify(ui.End).AlignItems(ui.Center).PassThrough().Children(func() {
+								if iconButton(c, p, "PanelRightOpen", tr("显示标签页")).Size(30, 30).Clicked() {
+									d.setRightCollapsed(false)
+								}
+							})
+						}
+					})
+				}
 				if !d.preferences.RightCollapsed {
-					d.innerSplitter(c, p, &d.preferences.WorkWidth, 280, 680)
-					workW := d.preferences.WorkWidth
-					if d.workMaximized {
-						workW = max(workW, 640)
+					if !fullWork {
+						d.innerSplitter(c, p, &d.preferences.WorkWidth, 280, 680)
 					}
-					ui.Column(c.Key("work")).Width(workW).FillHeight().Clip().Background(p.Main).Children(func() {
+					workCol := ui.Column(c.Key("work")).FillHeight().Clip().Background(p.Main)
+					if fullWork {
+						workCol.Grow(1).Basis(0).MinWidth(0)
+					} else {
+						workCol.Width(d.preferences.WorkWidth)
+					}
+					workCol.Children(func() {
 						d.workPanel(c, p)
 					})
 				}
@@ -151,12 +157,11 @@ func (d *desktop) header(c *ui.Context, p palette) {
 			})
 			if chg.Clicked() {
 				d.openWorkKind("changes")
-				d.preferences.RightCollapsed = false
-				d.persist()
+				d.setRightCollapsed(false)
 			}
 		}
 		if d.preferences.RightCollapsed {
-			// Reserve space for the shared top-right "展开工作区" toggle overlaid on main.
+			// Reserve space for the shared top-right "显示标签页" toggle overlaid on main.
 			ui.Box(c).Width(30).Shrink(0)
 		}
 	})
@@ -543,8 +548,7 @@ func (d *desktop) titlebar(c *ui.Context, p palette) {
 					d.persist()
 				}},
 				{Label: "右侧工作台", Shortcut: "Ctrl+Shift+B", Checked: !d.preferences.RightCollapsed, Run: func() {
-					d.preferences.RightCollapsed = !d.preferences.RightCollapsed
-					d.persist()
+					d.setRightCollapsed(!d.preferences.RightCollapsed)
 				}},
 				{Divider: true},
 				{Label: "浅色主题", Checked: mode == "light", Run: func() {
@@ -1208,8 +1212,7 @@ func (d *desktop) shortcuts(c *ui.Context) {
 		d.persist()
 	}
 	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyB) {
-		d.preferences.RightCollapsed = !d.preferences.RightCollapsed
-		d.persist()
+		d.setRightCollapsed(!d.preferences.RightCollapsed)
 	}
 	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyL) {
 		d.toggleTheme()
@@ -1229,14 +1232,12 @@ func (d *desktop) shortcuts(c *ui.Context) {
 	for i, key := range []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4} {
 		if c.Shortcut(ui.Cmd, key) {
 			d.openWorkKind(legacyTabKind(i))
-			d.preferences.RightCollapsed = false
-			d.persist()
+			d.setRightCollapsed(false)
 		}
 	}
 	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyM) {
 		d.openWorkKind("chat")
-		d.preferences.RightCollapsed = false
-		d.persist()
+		d.setRightCollapsed(false)
 	}
 	offset := 0
 	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyBracketLeft) {
@@ -1255,6 +1256,14 @@ func (d *desktop) shortcuts(c *ui.Context) {
 		}
 		d.openSession(d.sessions[(index+offset+len(d.sessions))%len(d.sessions)])
 	}
+}
+
+func (d *desktop) setRightCollapsed(collapsed bool) {
+	d.preferences.RightCollapsed = collapsed
+	if collapsed {
+		d.workMaximized = false
+	}
+	d.persist()
 }
 
 func (d *desktop) toggleTheme() {

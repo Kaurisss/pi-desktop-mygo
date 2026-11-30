@@ -413,7 +413,11 @@ func (d *desktop) workTabBar(c *ui.Context, p palette) {
 		// Overflow tab-switcher button when narrow panels cannot show all tabs at once.
 		stripW := strip.Bounds().W
 		if stripW <= 0 {
-			stripW = max(120, float32(d.preferences.WorkWidth)-130)
+			if d.workMaximized {
+				stripW = 900
+			} else {
+				stripW = max(120, float32(d.preferences.WorkWidth)-130)
+			}
 		}
 		neededW := float32(len(conv.WorkTabs))*74 + float32(max(0, len(conv.WorkTabs)-1))*4
 		if len(conv.WorkTabs) > 1 && neededW > stripW {
@@ -454,37 +458,21 @@ func (d *desktop) workTabBar(c *ui.Context, p palette) {
 			}
 		}
 
-		// Right action cluster: expand-width toggle + circular collapse button (matching ChatGPT).
-		expandLabel := tr("加宽右侧面板")
+		// Right action cluster: full-view toggle ("maximize-2") + hide-tabs button ("PanelRightClose").
+		expandLabel := tr("进入完整视图")
 		if d.workMaximized {
-			expandLabel = tr("恢复面板宽度")
+			expandLabel = tr("退出完整视图")
 		}
-		expandBtn := ui.ButtonBase(c).Label(expandLabel).Size(28, 28).Shrink(0).Radius(7).Center().Transition(fastMotion)
-		expColor := p.Text3
-		if expandBtn.Hovered() {
-			expandBtn.Background(p.Hover)
-			expColor = p.Text
+		expandBtn := iconButton(c, p, "maximize-2", expandLabel).Size(30, 30).Shrink(0)
+		if d.workMaximized && !expandBtn.Hovered() {
+			expandBtn.Background(p.Subtle)
 		}
-		expandBtn.Tooltip(expandLabel)
-		expandBtn.Children(func() {
-			ui.Box(c).Size(13, 13).Draw(func(painter *ui.Painter, r ui.Rect) {
-				s := float32(1.4)
-				arm := float32(4.5)
-				// Top-right bracket
-				painter.Fill(ui.Rect{X: r.X + r.W - arm, Y: r.Y, W: arm, H: s}, expColor, 0.5)
-				painter.Fill(ui.Rect{X: r.X + r.W - s, Y: r.Y, W: s, H: arm}, expColor, 0.5)
-				// Bottom-left bracket
-				painter.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - s, W: arm, H: s}, expColor, 0.5)
-				painter.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - arm, W: s, H: arm}, expColor, 0.5)
-			})
-		})
 		if expandBtn.Clicked() {
 			d.workMaximized = !d.workMaximized
 		}
 
-		if iconButton(c, p, "PanelRightClose", tr("收拢右侧面板")).Size(30, 30).Shrink(0).Clicked() {
-			d.preferences.RightCollapsed = true
-			d.persist()
+		if iconButton(c, p, "PanelRightClose", tr("隐藏标签页")).Size(30, 30).Shrink(0).Clicked() {
+			d.setRightCollapsed(true)
 		}
 	})
 }

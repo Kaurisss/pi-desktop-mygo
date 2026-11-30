@@ -137,6 +137,13 @@ func TestWorkChangesToolbarScopesJumpPopoverAndHideTree(t *testing.T) {
 	capture("changes-split", "light")
 	capture("changes-split", "dark")
 
+	r.d.workMaximized = true
+	r.ui.Frame()
+	capture("changes-fullview", "light")
+	capture("changes-fullview", "dark")
+	r.d.workMaximized = false
+	r.ui.Frame()
+
 	// 1. Switch scope via left scope dropdown ("上一轮" -> "已暂存").
 	click(t, r.ui, "上一轮")
 	r.ui.Frame()

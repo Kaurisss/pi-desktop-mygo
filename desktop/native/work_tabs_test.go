@@ -169,11 +169,11 @@ func TestWorkPanelMultiTabNewTabSideChatAndBrowser(t *testing.T) {
 }
 
 func TestExpandWorkbenchButtonConsistentAcrossViewsAndSideChatModelIconCompact(t *testing.T) {
-	// 1. Expand-workbench button stays at the exact same (X, Y) across welcome & conversation views.
+	// 1. Expand-workbench ("显示标签页") button stays at the exact same (X, Y) across welcome & conversation views.
 	rHome := newTestRig(t, "home")
 	rHome.d.preferences.RightCollapsed = true
 	rHome.ui.Frame()
-	homeBtn, ok := rHome.ui.Find("展开工作区")
+	homeBtn, ok := rHome.ui.Find("显示标签页")
 	if !ok {
 		t.Fatal("expand workbench button missing on welcome page")
 	}
@@ -181,7 +181,7 @@ func TestExpandWorkbenchButtonConsistentAcrossViewsAndSideChatModelIconCompact(t
 	rConv := newTestRig(t, "conversation")
 	rConv.d.preferences.RightCollapsed = true
 	rConv.ui.Frame()
-	convBtn, ok := rConv.ui.Find("展开工作区")
+	convBtn, ok := rConv.ui.Find("显示标签页")
 	if !ok {
 		t.Fatal("expand workbench button missing on conversation page")
 	}
@@ -189,15 +189,56 @@ func TestExpandWorkbenchButtonConsistentAcrossViewsAndSideChatModelIconCompact(t
 		t.Fatalf("expand workbench button moved between welcome and conversation: home=%+v conv=%+v", homeBtn, convBtn)
 	}
 
-	// Opening the workbench puts the collapse button at the exact same X and within 1px of Y.
-	click(t, rConv.ui, "展开工作区")
+	// Opening the tabs panel puts "隐藏标签页" at the exact same X and Y.
+	click(t, rConv.ui, "显示标签页")
 	rConv.ui.Frame()
-	collapseBtn, ok := rConv.ui.Find("收拢右侧面板")
+	collapseBtn, ok := rConv.ui.Find("隐藏标签页")
 	if !ok {
-		t.Fatal("collapse workbench button missing after expand")
+		t.Fatal("hide tabs button missing after expand")
 	}
 	if collapseBtn.X != convBtn.X || collapseBtn.Y != convBtn.Y {
-		t.Fatalf("collapse button misaligned with expand button: expand=%+v collapse=%+v", convBtn, collapseBtn)
+		t.Fatalf("hide tabs button misaligned with show tabs button: show=%+v hide=%+v", convBtn, collapseBtn)
+	}
+
+	// Entering full view ("进入完整视图") expands the tabs panel to replace main inside workspace-shell,
+	// and clicking "退出完整视图" restores split view; clicking "隐藏标签页" exits full view & shows main.
+	click(t, rConv.ui, "进入完整视图")
+	rConv.ui.Frame()
+	if !rConv.d.workMaximized {
+		t.Fatal("expected workMaximized=true after clicking 进入完整视图")
+	}
+	if _, exitOK := rConv.ui.Find("退出完整视图"); !exitOK {
+		t.Fatal("expected button label/tooltip to update to 退出完整视图 in full view")
+	}
+	if rConv.ui.HasText("提交与改动") || rConv.ui.HasText("回复 Pi…") {
+		t.Fatal("main conversation pane should be hidden in full view")
+	}
+	track, trackOK := rConv.ui.Find("工作区")
+	if !trackOK || track.W < 700 {
+		t.Fatalf("expected workbench tab strip to expand across full workspace width in full view, got %+v", track)
+	}
+
+	click(t, rConv.ui, "退出完整视图")
+	rConv.ui.Frame()
+	if rConv.d.workMaximized {
+		t.Fatal("expected workMaximized=false after clicking 退出完整视图")
+	}
+	if !rConv.ui.HasText("提交与改动") {
+		t.Fatal("main conversation pane should reappear after exiting full view")
+	}
+
+	// Collapsing tabs from full view resets workMaximized so reopening returns to split view.
+	click(t, rConv.ui, "进入完整视图")
+	rConv.ui.Frame()
+	click(t, rConv.ui, "隐藏标签页")
+	rConv.ui.Frame()
+	if !rConv.d.preferences.RightCollapsed || rConv.d.workMaximized {
+		t.Fatalf("hide tabs should collapse workbench and exit full view: collapsed=%v max=%v", rConv.d.preferences.RightCollapsed, rConv.d.workMaximized)
+	}
+	click(t, rConv.ui, "显示标签页")
+	rConv.ui.Frame()
+	if rConv.d.workMaximized || !rConv.ui.HasText("提交与改动") {
+		t.Fatal("reopening tabs after hide should open in split view with main conversation visible")
 	}
 
 	// 2. Side chat model button stays a compact 30x30 icon button even with a very long model name.

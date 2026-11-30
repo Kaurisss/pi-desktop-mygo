@@ -270,7 +270,7 @@ func (d *desktop) commandPalette(c *ui.Context, p palette, panel ui.Element) {
 		{tr("操作"), tr("打开设置"), "Ctrl ,", "Settings2", func() { d.openSettings("general") }},
 		{tr("操作"), tr("查看键盘快捷键"), "Ctrl /", "Keyboard", func() { d.modal = "shortcuts" }},
 		{tr("操作"), tr("切换左侧面板"), "Ctrl B", "PanelLeft", func() { d.preferences.LeftCollapsed = !d.preferences.LeftCollapsed; d.persist() }},
-		{tr("操作"), tr("切换右侧工作台"), "Ctrl Shift B", "PanelRight", func() { d.preferences.RightCollapsed = !d.preferences.RightCollapsed; d.persist() }},
+		{tr("操作"), tr("切换右侧工作台"), "Ctrl Shift B", "PanelRight", func() { d.setRightCollapsed(!d.preferences.RightCollapsed) }},
 		{tr("操作"), tr("切换深浅色主题"), "Ctrl Shift L", "Palette", d.toggleTheme},
 	}
 	for _, preset := range themePresets {

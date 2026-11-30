@@ -268,6 +268,9 @@ func (d *desktop) activate(key string) {
 	if d.views[key] == nil {
 		return
 	}
+	if key != d.active {
+		d.workMaximized = false
+	}
 	d.navigationVersion++
 	d.active = key
 	v := d.views[key]

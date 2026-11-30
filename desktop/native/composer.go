@@ -589,8 +589,7 @@ func (d *desktop) composerFoot(c *ui.Context, p palette, v *conversation) {
 				})
 				if br.Clicked() {
 					d.openWorkKind("changes")
-					d.preferences.RightCollapsed = false
-					d.persist()
+					d.setRightCollapsed(false)
 				}
 			}
 			d.permissionMenu(c, p, false)
@@ -612,8 +611,7 @@ func (d *desktop) composerFoot(c *ui.Context, p palette, v *conversation) {
 				})
 				if changes.Clicked() {
 					d.openWorkKind("changes")
-					d.preferences.RightCollapsed = false
-					d.persist()
+					d.setRightCollapsed(false)
 				}
 			}
 			d.contextMeter(c, p, false)
@@ -1123,6 +1121,7 @@ func (d *desktop) insertMention(path string) {
 		v.Draft += " "
 	}
 	v.Draft += "@" + path + " "
+	d.workMaximized = false
 	d.focusPrompt = true
 }
 func (d *desktop) promptRetry() {
