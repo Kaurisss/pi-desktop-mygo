@@ -143,6 +143,7 @@ func (d *desktop) refresh(v *conversation, full bool) {
 			}
 			if changesErr == nil {
 				v.Changes = changes
+				v.ChangesVersion++
 			} else {
 				d.error(v, changesErr)
 			}

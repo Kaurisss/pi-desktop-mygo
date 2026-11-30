@@ -30,6 +30,23 @@ type fileService interface {
 	Unstage(context.Context, string, string) error
 }
 
+type scopedDiffService interface {
+	DiffMode(context.Context, string, string, string) (string, error)
+}
+
+type changeDiffEntry struct {
+	Version   uint64
+	Scope     string
+	Loading   bool
+	Loaded    bool
+	Error     string
+	Raw       string
+	Lines     []modelDiffLine
+	Styled    []codeLine
+	Additions int
+	Deletions int
+}
+
 type queuedPrompt struct {
 	ID          string `json:"id"`
 	Mode        string `json:"mode"`
@@ -54,6 +71,17 @@ type conversation struct {
 	Trace                         []model.Event
 	Tasks                         []model.Task
 	Changes                       []model.Change
+	ChangesVersion                uint64
+	ChangesScope                  string
+	ChangesFilter                 string
+	ChangesJumpOpen               bool
+	ChangesJumpQuery              string
+	ChangesTreeHidden             bool
+	ChangesSelectedPath           string
+	ChangesScrollToPath           string
+	ChangesCollapsed              map[string]bool
+	ChangesTreeCollapsed          map[string]bool
+	ChangesDiffCache              map[string]*changeDiffEntry
 	Files                         []string
 	FilesVersion                  uint64
 	Draft                         string

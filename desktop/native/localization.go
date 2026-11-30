@@ -915,4 +915,31 @@ Agent bridge 不可用|Agent bridge unavailable
 全部标签页|All tabs
 未能导入附件|Failed to import attachment
 网页截图未添加|Webpage screenshot not added
+上一轮|Last turn
+全部变更|All changes
+变更选项|Change options
+隐藏文件树|Hide file tree
+显示文件树|Show file tree
+刷新变更|Refresh changes
+全部展开|Expand all
+全部折叠|Collapse all
+跳转到文件|Jump to file
+跳转到|Jump to
+搜索变更文件|Search changed files
+搜索变更文件…|Search changed files…
+没有匹配的变更文件|No matching changed files
+上一轮未修改文件。|No files were modified in the last turn.
+当前没有未暂存的改动。|No unstaged changes.
+当前没有已暂存的改动。|No staged changes.
+查看全部变更|View all changes
+文件操作|File actions
+正在读取差异…|Loading diff…
+打开完整文件|Open full file
+复制路径|Copy path
+已复制路径|Path copied
+%d 行未修改|%d unmodified lines
+筛选文件|Filter files
+筛选文件…|Filter files…
+已更改的文件|Changed files
+没有匹配的文件|No matching files
 `

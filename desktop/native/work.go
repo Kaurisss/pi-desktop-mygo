@@ -39,7 +39,6 @@ func (d *desktop) workPanel(c *ui.Context, p palette) {
 		d.workBrowserView(c, p, activeTab)
 	case "changes":
 		d.workChangesBody(c, p, v)
-		d.telemetryBento(c, p)
 	case "files":
 		d.workFilesBody(c, p)
 	case "terminal":
@@ -50,85 +49,6 @@ func (d *desktop) workPanel(c *ui.Context, p palette) {
 	default:
 		d.workNewTabView(c, p, activeTab)
 	}
-}
-
-func (d *desktop) workChangesBody(c *ui.Context, p palette, v *conversation) {
-	a, r, staged := 0, 0, 0
-	for _, change := range v.Changes {
-		a += change.Additions
-		r += change.Deletions
-		if len(change.Status) > 0 && change.Status[0] != ' ' && change.Status[0] != '?' {
-			staged++
-		}
-	}
-	gitCard := ui.Column(c).Shrink(0).Margin(10, 10, 4, 10).Padding(10, 12).Gap(8).Radius(10).Background(p.Elevated).Border(1, p.Border)
-	gitCard.Children(func() {
-		ui.Row(c).Gap(6).Children(func() {
-			icon(c, "GitBranch", 12, p.Accent)
-			branchLabel := v.State.Branch
-			if branchLabel == "" {
-				branchLabel = tr("本地工作区")
-			}
-			ui.Text(c, branchLabel).Font(monoFont).FontSize(p.font(fontSmall)).FontWeight(600).TextColor(p.Text).SingleLine().Shrink(1).MinWidth(0)
-			ui.Spacer(c)
-			if staged > 0 {
-				badge(c, p, trf("%d 个已暂存", staged), p.Success, p.SuccessSoft).Font(monoFont)
-			} else {
-				badge(c, p, tr("未暂存"), p.Text3, p.Subtle).Font(monoFont)
-			}
-		})
-		ui.Row(c).Gap(6).Children(func() {
-			ui.Text(c, trf("%d 个变更文件", len(v.Changes))).Font(monoFont).FontSize(p.font(fontCaption)).TextColor(p.Text3)
-			ui.Spacer(c)
-			d.diffStat(c, p, a, r)
-		})
-		ui.Row(c).Gap(6).Children(func() {
-			if button(c, p, tr("刷新改动"), "RefreshCw", false).Grow(1).Basis(0).Height(28).Radius(6).FontSize(p.font(fontCaption)).Justify(ui.Center).Clicked() {
-				d.refresh(v, true)
-			}
-			if button(c, p, tr("全部暂存"), "Plus", true).Grow(1).Basis(0).Height(28).Radius(6).FontSize(p.font(fontCaption)).Justify(ui.Center).Disabled(len(v.Changes) == 0).Clicked() {
-				d.stage("", true, false)
-			}
-		})
-	})
-	ui.Row(c).Shrink(0).Padding(8, 12, 4, 14).Gap(8).Children(func() {
-		ui.Text(c, tr("未提交的改动")).Grow(1).FontSize(p.font(fontCaption)).FontWeight(600).TextColor(p.Text3)
-		if len(v.Changes) > 0 {
-			ui.Text(c, fmtInt(len(v.Changes))).Font(monoFont).FontSize(p.font(fontMicro)).TextColor(p.Text3)
-		}
-	})
-	ui.List(c, nil, len(v.Changes), func(i int) {
-		change := v.Changes[i]
-		letter := statusLetter(change.Status)
-		row := ui.ButtonBase(c).Label(basename(change.Path)+" "+dirname(change.Path)+" "+letter).FillWidth().Height(42).Padding(4, 10).Gap(9).Radius(7).Cursor(ui.CursorDefault).Transition(fastMotion)
-		if row.Hovered() {
-			row.Background(p.Hover)
-		}
-		row.Children(func() {
-			color, bg := p.Warning, p.WarningSoft
-			switch letter {
-			case "U", "A":
-				color, bg = p.Success, p.SuccessSoft
-			case "D":
-				color, bg = p.Danger, p.DangerSoft
-			}
-			ui.Box(c).Size(20, 20).Shrink(0).Radius(5).Background(bg).Center().Children(func() {
-				ui.Text(c, letter).Font(monoFont).FontSize(p.font(fontMicro)).FontWeight(700).TextColor(color)
-			})
-			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(1).Children(func() {
-				ui.Text(c, basename(change.Path)).SingleLine().FontSize(p.font(fontSmall)).FontWeight(550).TextColor(p.Text)
-				ui.Text(c, dirname(change.Path)).SingleLine().Font(monoFont).FontSize(p.font(fontMicro)).TextColor(p.Text4)
-			})
-			d.diffStat(c, p, change.Additions, change.Deletions)
-		})
-		if row.Clicked() {
-			d.openPreview("diff", change.Path, change.Status)
-		}
-	}).Grow(1).Basis(0).MinHeight(0).Padding(0, 8, 8, 8).Children(func() {
-		if len(v.Changes) == 0 {
-			empty(c, p, tr("工作区没有未提交的改动。"))
-		}
-	})
 }
 
 func (d *desktop) workFilesBody(c *ui.Context, p palette) {

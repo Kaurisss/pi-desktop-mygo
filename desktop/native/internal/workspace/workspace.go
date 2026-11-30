@@ -358,18 +358,43 @@ func Read(root, relative string) (string, bool, error) {
 }
 
 func (s *Service) Diff(ctx context.Context, root, relative string) (string, error) {
+	return s.DiffMode(ctx, root, relative, "all")
+}
+
+func (s *Service) DiffMode(ctx context.Context, root, relative, mode string) (string, error) {
 	path, err := Resolve(root, relative)
 	if err != nil {
 		return "", err
 	}
-	output, err := s.Git(ctx, root, "--literal-pathspecs", "diff", "--relative", "HEAD", "--no-ext-diff", "--", relative)
+	var output string
 	unborn := false
-	if err != nil {
-		_, headErr := s.Git(ctx, root, "rev-parse", "--verify", "--quiet", "HEAD")
-		ref, refErr := s.Git(ctx, root, "symbolic-ref", "-q", "HEAD")
-		unborn = headErr != nil && refErr == nil && strings.HasPrefix(strings.TrimSpace(ref), "refs/heads/")
-		if !unborn {
+	switch mode {
+	case "staged":
+		output, err = s.Git(ctx, root, "--literal-pathspecs", "diff", "--relative", "--cached", "--no-ext-diff", "--", relative)
+		if err != nil {
 			return "", err
+		}
+		if strings.TrimSpace(output) != "" {
+			if len(output) > 200_000 {
+				output = output[:200_000] + "\n...[差异预览已截断，请用 Git 或 Agent 工具查看完整差异]"
+			}
+			return strings.ToValidUTF8(output, "\uFFFD"), nil
+		}
+		return "暂无已暂存差异", nil
+	case "unstaged":
+		output, err = s.Git(ctx, root, "--literal-pathspecs", "diff", "--relative", "--no-ext-diff", "--", relative)
+		if err != nil {
+			return "", err
+		}
+	default:
+		output, err = s.Git(ctx, root, "--literal-pathspecs", "diff", "--relative", "HEAD", "--no-ext-diff", "--", relative)
+		if err != nil {
+			_, headErr := s.Git(ctx, root, "rev-parse", "--verify", "--quiet", "HEAD")
+			ref, refErr := s.Git(ctx, root, "symbolic-ref", "-q", "HEAD")
+			unborn = headErr != nil && refErr == nil && strings.HasPrefix(strings.TrimSpace(ref), "refs/heads/")
+			if !unborn {
+				return "", err
+			}
 		}
 	}
 	if strings.TrimSpace(output) != "" {
@@ -401,6 +426,9 @@ func (s *Service) Diff(ctx context.Context, root, relative string) (string, erro
 			}
 			return out.String(), nil
 		}
+	}
+	if mode == "unstaged" {
+		return "暂无未暂存差异", nil
 	}
 	return "暂无未提交差异", nil
 }
