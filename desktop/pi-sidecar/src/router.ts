@@ -51,6 +51,8 @@ interface DesktopMeta {
 }
 
 interface PendingUIResponse {
+	clientKey: string;
+	sessionId: string;
 	resolve: (response: { value?: string; confirmed?: boolean; cancelled?: boolean }) => void;
 	reject: (err: Error) => void;
 }
@@ -58,6 +60,9 @@ interface PendingUIResponse {
 interface SessionSlot {
 	clientKey: string;
 	workspace: string;
+	ephemeral: boolean;
+	seededLeafId: string;
+	ephemeralTurns: number;
 	session: AgentSession;
 	resourceLoader: DefaultResourceLoader;
 	unsubscribe: () => void;
@@ -78,6 +83,9 @@ interface AttachmentRecord {
 }
 
 const MAX_ACTIVE_SLOTS = 8;
+const MAX_ATTACHMENTS = 10;
+const MAX_ATTACHMENT_BYTES = 24_000_000;
+const ATTACHMENT_LIMIT_MESSAGE = "最多 10 个附件，总大小不能超过 24 MB";
 
 const BUILTIN_COMMANDS: CommandInfo[] = [
 	{ name: "new", usage: "/new", summary: "新建会话", source: "builtin" },
@@ -101,12 +109,17 @@ export class PiRouter {
 	private modelRuntime!: ModelRuntime;
 	private globalSettings!: SettingsManager;
 	private slots = new Map<string, SessionSlot>();
+	private slotLocks = new Map<string, Promise<void>>();
+	private slotCloseEpoch = new Map<string, number>();
+	private closedEphemeralKeys = new Set<string>();
+	private routerDisposed = false;
 	private sessionIdToSlotKey = new Map<string, string>();
 	private sessionFilesById = new Map<string, string>();
 	private slotLru: string[] = [];
 	private pendingUI = new Map<string, PendingUIResponse>();
 	private activeAuthAbort = new Map<string, AbortController>();
 	private attachments = new Map<string, AttachmentRecord>();
+	private attachmentsDir: string | null = null;
 	private meta: DesktopMeta = { pinned: {} };
 	private runSeq = 0;
 	private sessionWatcher: fs.FSWatcher | null = null;
@@ -145,6 +158,7 @@ export class PiRouter {
 	}
 
 	async dispose(): Promise<void> {
+		this.routerDisposed = true;
 		if (this.sessionWatchTimer) {
 			clearTimeout(this.sessionWatchTimer);
 			this.sessionWatchTimer = null;
@@ -166,6 +180,15 @@ export class PiRouter {
 			slot.session.dispose();
 		}
 		this.slots.clear();
+		this.attachments.clear();
+		if (this.attachmentsDir) {
+			try {
+				fs.rmSync(this.attachmentsDir, { recursive: true, force: true });
+			} catch {
+				// Best-effort cleanup of temp managed attachments directory.
+			}
+			this.attachmentsDir = null;
+		}
 		if (this.modelRuntime) {
 			await this.modelRuntime.settleCredentialWrites().catch(() => {});
 		}
@@ -176,6 +199,13 @@ export class PiRouter {
 		const clientKey = asString(params.clientKey) || "default";
 		const workspace = this.resolveWorkspace(asString(params.workspace));
 		const sessionId = asString(params.sessionId);
+		const parentRef =
+			asString(params.parentClientKey) || asString(params.parentSessionId)
+				? {
+						clientKey: asString(params.parentClientKey),
+						sessionId: asString(params.parentSessionId),
+					}
+				: undefined;
 
 		switch (method) {
 			case "initialize":
@@ -187,7 +217,10 @@ export class PiRouter {
 			case "getSession":
 				return this.cmdGetSession(clientKey, workspace, sessionId);
 			case "resetSession":
-				return this.cmdResetSession(clientKey, workspace);
+				return this.cmdResetSession(clientKey, workspace, Boolean(params.ephemeral), parentRef);
+			case "closeSlot":
+				this.closeSlot(clientKey);
+				return { ok: true };
 			case "renameSession":
 				return this.cmdRenameSession(asString(params.sessionId) || sessionId, asString(params.title));
 			case "deleteSession":
@@ -197,19 +230,19 @@ export class PiRouter {
 			case "forkSession":
 				return this.cmdForkSession(clientKey, workspace, sessionId, asString(params.entryId));
 			case "getState":
-				return this.cmdGetState(clientKey, workspace, sessionId);
+				return this.cmdGetState(clientKey, workspace, sessionId, parentRef);
 			case "listModels":
 				return this.listModels();
 			case "setModel":
-				return this.cmdSetModel(clientKey, workspace, sessionId, asString(params.model), Boolean(params.persist));
+				return this.cmdSetModel(clientKey, workspace, sessionId, asString(params.model), Boolean(params.persist), parentRef);
 			case "setThinkingLevel":
-				return this.cmdSetThinkingLevel(clientKey, workspace, sessionId, asString(params.level), Boolean(params.persist));
+				return this.cmdSetThinkingLevel(clientKey, workspace, sessionId, asString(params.level), Boolean(params.persist), parentRef);
 			case "setAutoCompaction":
 				return this.cmdSetAutoCompaction(clientKey, workspace, sessionId, Boolean(params.enabled));
 			case "setQueueModes":
 				return this.cmdSetQueueModes(clientKey, workspace, sessionId, asString(params.steeringMode), asString(params.followUpMode));
 			case "sendPrompt":
-				return this.cmdSendPrompt(clientKey, workspace, sessionId, params);
+				return this.cmdSendPrompt(clientKey, workspace, sessionId, params, parentRef);
 			case "enqueuePrompt":
 				return this.cmdEnqueuePrompt(clientKey, workspace, sessionId, params);
 			case "listQueue":
@@ -221,7 +254,7 @@ export class PiRouter {
 			case "compactSession":
 				return this.cmdCompactSession(clientKey, workspace, sessionId, asString(params.customInstructions));
 			case "runSlash":
-				return this.cmdRunSlash(clientKey, workspace, sessionId, asString(params.text));
+				return this.cmdRunSlash(clientKey, workspace, sessionId, asString(params.text), parentRef);
 			case "getPiConfig":
 				return this.getPiConfig(clientKey, workspace);
 			case "setProviderApiKey":
@@ -235,7 +268,7 @@ export class PiRouter {
 			case "respondExtensionUI":
 				return this.cmdRespondExtensionUI(params);
 			case "importAttachments":
-				return this.cmdImportAttachments(params.paths);
+				return this.cmdImportAttachments(params.paths, params.existingAssetIds);
 			case "attachmentPath":
 				return this.cmdAttachmentPath(asString(params.assetId));
 			default:
@@ -276,17 +309,53 @@ export class PiRouter {
 	}
 
 	private touchSlot(clientKey: string): void {
+		const current = this.slots.get(clientKey);
+		if (current?.ephemeral) {
+			// Ephemeral side-chat slots live only in memory and must survive until explicitly closed.
+			this.slotLru = this.slotLru.filter((k) => k !== clientKey);
+			return;
+		}
 		this.slotLru = this.slotLru.filter((k) => k !== clientKey);
 		this.slotLru.push(clientKey);
 		while (this.slotLru.length > MAX_ACTIVE_SLOTS) {
 			const candidateKey = this.slotLru.find((k) => {
 				if (k === clientKey) return false;
 				const slot = this.slots.get(k);
-				return slot && !slot.session.isStreaming && !slot.session.isCompacting;
+				return slot && !slot.ephemeral && !slot.session.isStreaming && !slot.session.isCompacting;
 			});
 			if (!candidateKey) break;
 			this.disposeSlot(candidateKey);
 		}
+	}
+
+	private isSlotClosed(clientKey: string, startEpoch: number): boolean {
+		return (
+			this.routerDisposed ||
+			this.closedEphemeralKeys.has(clientKey) ||
+			(this.slotCloseEpoch.get(clientKey) ?? 0) !== startEpoch
+		);
+	}
+
+	private invalidateSlot(clientKey: string): void {
+		this.slotCloseEpoch.set(clientKey, (this.slotCloseEpoch.get(clientKey) ?? 0) + 1);
+		for (const [id, pending] of Array.from(this.pendingUI.entries())) {
+			if (pending.clientKey === clientKey) {
+				this.emitExtensionUI(pending.clientKey, pending.sessionId, { id, method: "closeDialog" });
+				pending.resolve({ cancelled: true });
+			}
+		}
+		const slot = this.slots.get(clientKey);
+		if (slot?.session.isStreaming) {
+			void slot.session.abort().catch(() => {});
+		}
+		this.disposeSlot(clientKey);
+	}
+
+	private closeSlot(clientKey: string): void {
+		if (isSideChatKey(clientKey)) {
+			this.closedEphemeralKeys.add(clientKey);
+		}
+		this.invalidateSlot(clientKey);
 	}
 
 	private disposeSlot(clientKey: string): void {
@@ -317,12 +386,111 @@ export class PiRouter {
 		return byClient;
 	}
 
-	private async ensureSlot(clientKey: string, workspace: string, sessionId?: string): Promise<SessionSlot> {
+	private async loadParentBranchSnapshot(
+		parentRef: { clientKey: string; sessionId: string } | undefined,
+		workspace: string,
+	): Promise<{ entries: ReturnType<SessionManager["getBranch"]>; leafId: string; sessionFile?: string }> {
+		if (!parentRef) {
+			return { entries: [], leafId: "" };
+		}
+		let parentSm: SessionManager | undefined;
+		if (parentRef.clientKey) {
+			const byKey = this.slots.get(parentRef.clientKey);
+			if (byKey && (!parentRef.sessionId || byKey.session.sessionId === parentRef.sessionId)) {
+				parentSm = byKey.session.sessionManager;
+			}
+		}
+		if (!parentSm && parentRef.sessionId) {
+			const mappedKey = this.sessionIdToSlotKey.get(parentRef.sessionId);
+			const byId = mappedKey ? this.slots.get(mappedKey) : undefined;
+			if (byId) {
+				parentSm = byId.session.sessionManager;
+			}
+		}
+		if (!parentSm && parentRef.sessionId) {
+			const filePath = await this.findSessionFile(parentRef.sessionId, workspace);
+			if (filePath && fs.existsSync(filePath)) {
+				parentSm = SessionManager.open(filePath);
+			}
+		}
+		if (!parentSm) {
+			return { entries: [], leafId: "" };
+		}
+		const branch = parentSm.getBranch();
+		const leafId = parentSm.getLeafId() ?? "";
+		return {
+			entries: structuredClone(branch),
+			leafId,
+			sessionFile: parentSm.getSessionFile(),
+		};
+	}
+
+	private async withSlotLock<T>(clientKey: string, fn: () => Promise<T>): Promise<T> {
+		const prev = this.slotLocks.get(clientKey) ?? Promise.resolve();
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const tail = prev.then(() => gate);
+		this.slotLocks.set(clientKey, tail);
+		await prev;
+		try {
+			return await fn();
+		} finally {
+			release();
+			if (this.slotLocks.get(clientKey) === tail) {
+				this.slotLocks.delete(clientKey);
+			}
+		}
+	}
+
+	private async ensureSlot(
+		clientKey: string,
+		workspace: string,
+		sessionId?: string,
+		ephemeral = false,
+		parentRef?: { clientKey: string; sessionId: string },
+	): Promise<SessionSlot> {
+		return this.withSlotLock(clientKey, () =>
+			this.ensureSlotLocked(clientKey, workspace, sessionId, ephemeral, parentRef),
+		);
+	}
+
+	private async ensureSlotLocked(
+		clientKey: string,
+		workspace: string,
+		sessionId?: string,
+		ephemeral = false,
+		parentRef?: { clientKey: string; sessionId: string },
+	): Promise<SessionSlot> {
+		const isEphemeral = ephemeral || isSideChatKey(clientKey);
+		const closeEpoch = this.slotCloseEpoch.get(clientKey) ?? 0;
+		const assertOpen = (dispose?: () => void) => {
+			if (this.isSlotClosed(clientKey, closeEpoch)) {
+				dispose?.();
+				throw new Error("会话已关闭");
+			}
+		};
+		assertOpen();
+		let parentSnapshot: { entries: ReturnType<SessionManager["getBranch"]>; leafId: string; sessionFile?: string } | undefined;
+		let preservedModel: Model<any> | undefined;
+		let preservedThinking: ThinkingLevel | undefined;
+
 		const existing = this.slots.get(clientKey);
 		if (existing) {
 			const sameWorkspace = path.resolve(existing.workspace) === path.resolve(workspace);
-			const sameSession = !sessionId || existing.session.sessionId === sessionId;
-			if (sameWorkspace && sameSession) {
+			const sameSession = isEphemeral || !sessionId || existing.session.sessionId === sessionId;
+			let needsReseed = false;
+			if (isEphemeral && existing.ephemeral && existing.ephemeralTurns === 0 && !existing.session.isStreaming && parentRef) {
+				parentSnapshot = await this.loadParentBranchSnapshot(parentRef, workspace);
+				assertOpen();
+				if (parentSnapshot.leafId !== existing.seededLeafId) {
+					needsReseed = true;
+					preservedModel = existing.session.model;
+					preservedThinking = existing.session.thinkingLevel;
+				}
+			}
+			if (sameWorkspace && sameSession && existing.ephemeral === isEphemeral && !needsReseed) {
 				this.touchSlot(clientKey);
 				return existing;
 			}
@@ -331,7 +499,7 @@ export class PiRouter {
 			}
 		}
 
-		if (sessionId) {
+		if (sessionId && !isEphemeral) {
 			const otherKey = this.sessionIdToSlotKey.get(sessionId);
 			if (otherKey && this.slots.has(otherKey)) {
 				const slot = this.slots.get(otherKey)!;
@@ -347,8 +515,25 @@ export class PiRouter {
 		}
 
 		let sessionManager: SessionManager;
-		if (sessionId) {
+		let seededLeafId = "";
+		if (isEphemeral) {
+			if (!parentSnapshot && parentRef) {
+				parentSnapshot = await this.loadParentBranchSnapshot(parentRef, workspace);
+				assertOpen();
+			}
+			if (parentSnapshot && parentSnapshot.entries.length > 0) {
+				seededLeafId = parentSnapshot.leafId;
+				sessionManager = SessionManager.inMemory(
+					workspace,
+					parentSnapshot.sessionFile ? { parentSession: parentSnapshot.sessionFile } : undefined,
+					parentSnapshot.entries,
+				);
+			} else {
+				sessionManager = SessionManager.inMemory(workspace);
+			}
+		} else if (sessionId) {
 			const filePath = await this.findSessionFile(sessionId, workspace);
+			assertOpen();
 			if (filePath && fs.existsSync(filePath)) {
 				sessionManager = SessionManager.open(filePath);
 				const header = sessionManager.getHeader();
@@ -370,6 +555,7 @@ export class PiRouter {
 			packageCommandOutput: "capture",
 		});
 		await resourceLoader.reload();
+		assertOpen();
 
 		const { session } = await createAgentSession({
 			cwd: workspace,
@@ -379,10 +565,21 @@ export class PiRouter {
 			settingsManager,
 			resourceLoader,
 		});
+		assertOpen(() => session.dispose());
+		if (preservedModel) {
+			await session.setModel(preservedModel, { persist: false });
+			assertOpen(() => session.dispose());
+		}
+		if (preservedThinking) {
+			session.setThinkingLevel(preservedThinking, { persist: false });
+		}
 
 		const slot: SessionSlot = {
 			clientKey,
 			workspace,
+			ephemeral: isEphemeral,
+			seededLeafId,
+			ephemeralTurns: 0,
 			session,
 			resourceLoader,
 			unsubscribe: () => {},
@@ -411,9 +608,17 @@ export class PiRouter {
 				});
 			},
 		});
+		assertOpen(() => {
+			slot.unsubscribe();
+			slot.session.dispose();
+		});
 
+		const concurrent = this.slots.get(clientKey);
+		if (concurrent && concurrent !== slot) {
+			this.disposeSlot(clientKey);
+		}
 		this.slots.set(clientKey, slot);
-		if (session.sessionId) {
+		if (session.sessionId && !isEphemeral) {
 			this.sessionIdToSlotKey.set(session.sessionId, clientKey);
 			const file = session.sessionFile;
 			if (file) this.sessionFilesById.set(session.sessionId, file);
@@ -458,6 +663,8 @@ export class PiRouter {
 					}, opts.timeout);
 				}
 				this.pendingUI.set(id, {
+					clientKey: slot.clientKey,
+					sessionId: slot.session.sessionId,
 					resolve: (resp) => {
 						cleanup();
 						resolve(parse(resp));
@@ -1134,9 +1341,16 @@ export class PiRouter {
 		return branchEntriesToDetail(summary, entries);
 	}
 
-	private async cmdResetSession(clientKey: string, workspace: string): Promise<SessionState> {
-		this.disposeSlot(clientKey);
-		const slot = await this.ensureSlot(clientKey, workspace, undefined);
+	private async cmdResetSession(
+		clientKey: string,
+		workspace: string,
+		ephemeral = false,
+		parentRef?: { clientKey: string; sessionId: string },
+	): Promise<SessionState> {
+		const slot = await this.withSlotLock(clientKey, async () => {
+			this.invalidateSlot(clientKey);
+			return this.ensureSlotLocked(clientKey, workspace, undefined, ephemeral, parentRef);
+		});
 		return this.buildState(slot);
 	}
 
@@ -1246,8 +1460,13 @@ export class PiRouter {
 		};
 	}
 
-	private async cmdGetState(clientKey: string, workspace: string, sessionId: string): Promise<SessionState> {
-		const slot = await this.ensureSlot(clientKey, workspace, sessionId || undefined);
+	private async cmdGetState(
+		clientKey: string,
+		workspace: string,
+		sessionId: string,
+		parentRef?: { clientKey: string; sessionId: string },
+	): Promise<SessionState> {
+		const slot = await this.ensureSlot(clientKey, workspace, sessionId || undefined, false, parentRef);
 		return this.buildState(slot);
 	}
 
@@ -1268,13 +1487,14 @@ export class PiRouter {
 		sessionId: string,
 		modelKey: string,
 		persist: boolean,
+		parentRef?: { clientKey: string; sessionId: string },
 	): Promise<SessionState> {
-		const slot = await this.ensureSlot(clientKey, workspace, sessionId || undefined);
+		const slot = await this.ensureSlot(clientKey, workspace, sessionId || undefined, false, parentRef);
 		const model = this.resolveModelObject(modelKey);
 		if (!model) {
 			throw new Error(`未找到模型：${modelKey}`);
 		}
-		await slot.session.setModel(model, { persist });
+		await slot.session.setModel(model, { persist: persist && !slot.ephemeral });
 		return this.buildState(slot);
 	}
 
@@ -1284,9 +1504,10 @@ export class PiRouter {
 		sessionId: string,
 		level: string,
 		persist: boolean,
+		parentRef?: { clientKey: string; sessionId: string },
 	): Promise<SessionState> {
-		const slot = await this.ensureSlot(clientKey, workspace, sessionId || undefined);
-		slot.session.setThinkingLevel(level as ThinkingLevel, { persist });
+		const slot = await this.ensureSlot(clientKey, workspace, sessionId || undefined, false, parentRef);
+		slot.session.setThinkingLevel(level as ThinkingLevel, { persist: persist && !slot.ephemeral });
 		return this.buildState(slot);
 	}
 
@@ -1342,23 +1563,39 @@ export class PiRouter {
 		workspace: string,
 		sessionId: string,
 		params: Record<string, unknown>,
+		parentRef?: { clientKey: string; sessionId: string },
 	) {
 		const text = asString(params.text);
 		if (!text.trim()) throw new Error("消息内容不能为空");
 
-		const slot = await this.ensureSlot(clientKey, workspace, sessionId || undefined);
-		const requestedModel = asString(params.model);
-		if (requestedModel) {
-			const currentKey = slot.session.model
-				? formatModelKey(slot.session.model.provider, slot.session.model.id)
-				: "";
-			if (requestedModel !== currentKey) {
-				const targetModel = this.resolveModelObject(requestedModel);
-				if (targetModel) {
-					await slot.session.setModel(targetModel);
+		const slot = await this.withSlotLock(clientKey, async () => {
+			const s = await this.ensureSlotLocked(
+				clientKey,
+				workspace,
+				sessionId || undefined,
+				Boolean(params.ephemeral),
+				parentRef,
+			);
+			if (s.ephemeral) {
+				s.ephemeralTurns++;
+			}
+			const requestedModel = asString(params.model);
+			if (requestedModel) {
+				const currentKey = s.session.model
+					? formatModelKey(s.session.model.provider, s.session.model.id)
+					: "";
+				if (requestedModel !== currentKey) {
+					const targetModel = this.resolveModelObject(requestedModel);
+					if (targetModel) {
+						await s.session.setModel(targetModel, { persist: false });
+					}
 				}
 			}
-		}
+			if (this.slots.get(clientKey) !== s) {
+				throw new Error("会话已关闭");
+			}
+			return s;
+		});
 
 		const images = this.loadImagesFromAttachments(params.attachments);
 		const runId = `run-${++this.runSeq}`;
@@ -1474,12 +1711,13 @@ export class PiRouter {
 		workspace: string,
 		sessionId: string,
 		text: string,
+		parentRef?: { clientKey: string; sessionId: string },
 	) {
 		const trimmed = text.trim();
 		const parts = trimmed.split(/\s+/);
 		const cmd = (parts[0] || "").toLowerCase();
 		const arg = trimmed.slice(parts[0]?.length ?? 0).trim();
-		const slot = await this.ensureSlot(clientKey, workspace, sessionId || undefined);
+		const slot = await this.ensureSlot(clientKey, workspace, sessionId || undefined, false, parentRef);
 
 		switch (cmd) {
 			case "/compact": {
@@ -1639,6 +1877,8 @@ export class PiRouter {
 					controller.signal.addEventListener("abort", onAbort, { once: true });
 
 					this.pendingUI.set(id, {
+						clientKey,
+						sessionId: "",
 						resolve: (resp) => {
 							cleanup();
 							if (resp.cancelled) {
@@ -1751,9 +1991,42 @@ export class PiRouter {
 		return { handled: true };
 	}
 
-	private async cmdImportAttachments(rawPaths: unknown): Promise<AttachmentInfo[]> {
+	private attachmentMatchesHash(filePath: string, expectedHash: string): boolean {
+		try {
+			if (!fs.existsSync(filePath)) return false;
+			const actual = crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
+			return actual === expectedHash;
+		} catch {
+			return false;
+		}
+	}
+
+	private ensureManagedAttachmentCopy(hash: string, ext: string, bytes: Buffer): string {
+		if (!this.attachmentsDir) {
+			this.attachmentsDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-desktop-attachments-"));
+		}
+		const safeExt = /^\.[a-z0-9]{1,8}$/i.test(ext) ? ext.toLowerCase() : ".png";
+		const managedPath = path.join(this.attachmentsDir, `${hash}${safeExt}`);
+		if (!this.attachmentMatchesHash(managedPath, hash)) {
+			fs.writeFileSync(managedPath, bytes);
+		}
+		return managedPath;
+	}
+
+	private async cmdImportAttachments(rawPaths: unknown, rawAssetIds: unknown): Promise<AttachmentInfo[]> {
 		if (!Array.isArray(rawPaths)) return [];
-		const added: AttachmentInfo[] = [];
+		const draftAssetIds = new Set<string>();
+		let totalBytes = 0;
+		if (Array.isArray(rawAssetIds)) {
+			for (const assetId of rawAssetIds) {
+				if (typeof assetId !== "string" || draftAssetIds.has(assetId)) continue;
+				const existing = this.attachments.get(assetId);
+				if (!existing) continue;
+				draftAssetIds.add(assetId);
+				totalBytes += existing.info.size;
+			}
+		}
+		const pending = new Map<string, { info: AttachmentInfo; ext: string; bytes: Buffer }>();
 		for (const raw of rawPaths) {
 			if (typeof raw !== "string" || !raw.trim()) continue;
 			const filePath = path.resolve(raw);
@@ -1773,15 +2046,33 @@ export class PiRouter {
 				else continue; // Pi supports image attachments natively
 			}
 
-			const hash = crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
-			const info: AttachmentInfo = {
-				asset_id: hash,
-				kind,
-				name: path.basename(filePath),
-				mime_type: mime,
-				size: stat.size,
-			};
-			this.attachments.set(hash, { info, filePath });
+			if (stat.size > MAX_ATTACHMENT_BYTES) throw new Error(ATTACHMENT_LIMIT_MESSAGE);
+			const bytes = fs.readFileSync(filePath);
+			const hash = crypto.createHash("sha256").update(bytes).digest("hex");
+			if (pending.has(hash)) continue;
+			if (!draftAssetIds.has(hash)) {
+				draftAssetIds.add(hash);
+				totalBytes += bytes.length;
+			}
+			if (draftAssetIds.size > MAX_ATTACHMENTS || totalBytes > MAX_ATTACHMENT_BYTES) {
+				throw new Error(ATTACHMENT_LIMIT_MESSAGE);
+			}
+			pending.set(hash, {
+				info: { asset_id: hash, kind, name: path.basename(filePath), mime_type: mime, size: bytes.length },
+				ext,
+				bytes,
+			});
+		}
+
+		const added: AttachmentInfo[] = [];
+		for (const [hash, { info, ext, bytes }] of pending) {
+			const existing = this.attachments.get(hash);
+			if (existing && this.attachmentMatchesHash(existing.filePath, hash)) {
+				added.push(existing.info);
+				continue;
+			}
+			const managedPath = this.ensureManagedAttachmentCopy(hash, ext, bytes);
+			this.attachments.set(hash, { info, filePath: managedPath });
 			added.push(info);
 		}
 		return added;
@@ -1792,6 +2083,10 @@ export class PiRouter {
 		if (!rec) throw new Error(`附件不存在：${assetId}`);
 		return { path: rec.filePath };
 	}
+}
+
+function isSideChatKey(clientKey: string): boolean {
+	return clientKey.startsWith("sidechat-") || clientKey.includes("-sidechat-");
 }
 
 function asString(value: unknown): string {

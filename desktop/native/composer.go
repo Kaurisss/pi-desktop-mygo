@@ -9,7 +9,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 	"pi.desktop/internal/model"
 )
@@ -293,18 +292,28 @@ func (d *desktop) promptKey(v *conversation, k ui.TextKey) bool {
 	return false
 }
 
-// popoverMaterial floats a popover of the composer on Liquid Glass, with a
-// hairline and a soft shadow.
+// popoverMaterial floats a popover on a crisp elevated surface with a uniform
+// 1px border on all four sides and a soft depth shadow.
 func popoverMaterial(panel ui.Element, p palette) ui.Element {
-	return panel.Radius(10).Material(glass.Glass{Tint: p.Elevated.Alpha(0.75)}).Border(1, p.Border).Shadow(0, 18, 44, -10, ui.RGBA(0, 0, 0, 0.28))
+	shadowAlpha := float32(0.14)
+	if p.Dark {
+		shadowAlpha = 0.42
+	}
+	return panel.Radius(11).Clip().Background(p.Elevated).Border(1, p.Border).
+		Shadow(0, 12, 32, -6, ui.RGBA(0, 0, 0, shadowAlpha))
 }
 
 func (d *desktop) composer(c *ui.Context, p palette, home bool) {
 	v := d.current()
-	ui.Column(c.Key("composer-area")).FillWidth().MaxWidth(feedWidth).Margin(0, ui.Auto).
+	isSideChat := v.isSideChat()
+	compact := home || isSideChat
+	ui.Column(c.Key("composer-area-"+v.Key)).FillWidth().MaxWidth(feedWidth).Margin(0, ui.Auto).
 		Padding(func() []float32 {
 			if home {
 				return []float32{0}
+			}
+			if isSideChat {
+				return []float32{0, 12, 12, 12}
 			}
 			return []float32{0, 28, 10, 28}
 		}()...).Gap(6).Children(func() {
@@ -336,8 +345,7 @@ func (d *desktop) composer(c *ui.Context, p palette, home bool) {
 			ui.Column(c).Gap(5).Children(func() {
 				remove := -1
 				for i, prompt := range v.Queue {
-					chip := ui.Row(c.Key(fmt.Sprintf("queue-%d-%s", i, prompt.Text))).Height(32).Padding(0, 6, 0, 10).Gap(8).Radius(7).Transition(enterMotion)
-					glassy(chip, 7, p.Elevated.Alpha(0.84)).Border(1, p.Border)
+					chip := ui.Row(c.Key(fmt.Sprintf("queue-%d-%s", i, prompt.Text))).Height(32).Padding(0, 6, 0, 10).Gap(8).Radius(8).Background(p.Elevated).Border(1, p.Border).Transition(enterMotion)
 					chip.Children(func() {
 						icon(c, "Clock", 13, p.Accent)
 						ui.Text(c, fmt.Sprintf("QUEUED #%d", i+1)).NoWrap().Shrink(0).Font(monoFont).FontSize(p.font(fontMicro)).FontWeight(600).TextColor(p.AccentText)
@@ -397,6 +405,8 @@ func (d *desktop) composer(c *ui.Context, p palette, home bool) {
 				} else {
 					placeholder = tr("输入引导消息（Steer），工具调用结束后立即插入…")
 				}
+			} else if isSideChat {
+				placeholder = tr("发消息进行临时对话…")
 			} else if !home {
 				placeholder = tr("回复 Pi…")
 			}
@@ -404,25 +414,41 @@ func (d *desktop) composer(c *ui.Context, p palette, home bool) {
 			minHeight := float32(52)
 			if home {
 				minHeight = 68
+			} else if isSideChat {
+				minHeight = 44
 			}
-			input := ui.TextAreaBase(c, &v.Draft).Label(tr("任务输入")).Placeholder(placeholder).FillWidth().Height(min(240, float32(lines)*22.5+24)).MinHeight(minHeight).
+			inputLabel := tr("任务输入")
+			if isSideChat {
+				inputLabel = tr("临时聊天输入框")
+			}
+			input := ui.TextAreaBase(c, &v.Draft).Label(inputLabel).Placeholder(placeholder).FillWidth().Height(min(240, float32(lines)*22.5+24)).MinHeight(minHeight).
 				Padding(12, 16, 4, 16).FontSize(p.font(fontProse)).LineHeight(1.55)
-			if d.focusPrompt {
+			if isSideChat {
+				if v.SideFocusPrompt {
+					input.Focus()
+					v.SideFocusPrompt = false
+				}
+			} else if d.focusPrompt {
 				input.Focus()
 				d.focusPrompt = false
 			}
 			_, caret := input.TextSelection()
-			if d.caretPending {
+			if !isSideChat && d.caretPending {
 				input.SetTextSelection(d.pendingCaret, d.pendingCaret)
 				d.caretPending = false
 			}
-			input.OnTextKey(func(k ui.TextKey) bool { return d.promptKey(v, k) })
+			input.OnTextKey(func(k ui.TextKey) bool {
+				var handled bool
+				d.withConversation(v, func() { handled = d.promptKey(v, k) })
+				return handled
+			})
 			input.OnPaste(func(text string) bool { return d.handlePromptPaste(v, text) })
-			if input.Changed() {
+			if input.Changed() && !isSideChat {
 				d.historyIndex = -1
 			}
 			if input.Focused() && !input.Composing() {
 				d.completion = d.suggestions(v, caret)
+				d.completionKey = v.Key
 			}
 			ui.Row(c).Padding(4, 10, 10, 10).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -446,11 +472,11 @@ func (d *desktop) composer(c *ui.Context, p palette, home bool) {
 					}
 				})
 				ui.Row(c).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
-					if home {
-						// A new task has no footer; the ring alone says how full the context is.
+					if compact {
+						// Home and side chat have no footer; the ring alone says how full the context is.
 						d.contextMeter(c, p, true)
 					}
-					d.modelMenu(c, p, home)
+					d.modelMenu(c, p, compact)
 					stopping := v.Busy && strings.TrimSpace(v.Draft) == "" && len(v.Attachments) == 0
 					ready := stopping || ((strings.TrimSpace(v.Draft) != "" || len(v.Attachments) > 0) && (v.Workspace != "" || strings.HasPrefix(v.Draft, "/")) && !v.Loading && !v.Uploading && d.attachmentProblem(v, v.Attachments) == "")
 					name, label := "ArrowUp", tr("发送任务")
@@ -461,7 +487,7 @@ func (d *desktop) composer(c *ui.Context, p palette, home bool) {
 						name, label = "Square", tr("停止任务")
 					}
 					send := ui.ButtonBase(c).Label(label).Size(30, 30).Shrink(0).Radius(8).Center().Disabled(!ready).Transition(fastMotion)
-					bg, color := p.Accent.Alpha(0.38), ui.Hex("#ffffff")
+					bg, color := p.Accent.Alpha(0.38), p.InkText
 					if ready {
 						bg = p.Accent
 					}
@@ -499,8 +525,8 @@ func (d *desktop) composer(c *ui.Context, p palette, home bool) {
 					}
 				})
 			})
-			if d.completion != nil && !d.completion.Dismissed {
-				d.suggestionOverlay(c, p, composer, input, home)
+			if d.completion != nil && !d.completion.Dismissed && (d.completionKey == "" || d.completionKey == v.Key) {
+				d.suggestionOverlay(c, p, composer, input, compact)
 			}
 		})
 		if dropped := composer.DroppedFiles(); len(dropped) > 0 {
@@ -522,12 +548,14 @@ func (d *desktop) composer(c *ui.Context, p palette, home bool) {
 			if len(media) > 0 {
 				d.addAttachments(v, media)
 			}
-			d.focusPrompt = true
+			if !isSideChat {
+				d.focusPrompt = true
+			}
 		}
 		if composer.FileDragOver() {
 			composer.BorderColor(p.Accent).BorderStyle(ui.BorderDashed)
 		}
-		if !home {
+		if !compact {
 			d.composerFoot(c, p, v)
 		}
 	})
@@ -560,8 +588,7 @@ func (d *desktop) composerFoot(c *ui.Context, p palette, v *conversation) {
 					ui.Text(c, v.State.Branch).NoWrap().Font(monoFont).FontSize(p.font(fontCaption)).FontWeight(600).TextColor(p.Text2)
 				})
 				if br.Clicked() {
-					d.tab = 0
-					d.preview = nil
+					d.openWorkKind("changes")
 					d.preferences.RightCollapsed = false
 					d.persist()
 				}
@@ -584,8 +611,7 @@ func (d *desktop) composerFoot(c *ui.Context, p palette, v *conversation) {
 					ui.Text(c, trf("· %d 处改动", len(v.Changes))).NoWrap().Font(monoFont).FontSize(p.font(fontCaption)).TextColor(p.Text3)
 				})
 				if changes.Clicked() {
-					d.tab = 0
-					d.preview = nil
+					d.openWorkKind("changes")
 					d.preferences.RightCollapsed = false
 					d.persist()
 				}
@@ -660,6 +686,11 @@ func shortModel(id string) string {
 
 func (d *desktop) modelMenu(c *ui.Context, p palette, home bool) {
 	v := d.current()
+	isSideChat := v.isSideChat()
+	openPtr := &d.modelOpen
+	if isSideChat {
+		openPtr = &v.SideModelOpen
+	}
 	label := shortModel(v.State.Model)
 	supports := false
 	for _, m := range d.models {
@@ -673,53 +704,85 @@ func (d *desktop) modelMenu(c *ui.Context, p palette, home bool) {
 	if label == "" {
 		label = tr("配置模型")
 	}
-	chip := ui.ButtonBase(c).Label(tr("切换模型")).Height(30).Padding(0, 8).Gap(5).Radius(8).MaxWidth(280).Shrink(0).Transition(fastMotion)
-	if chip.Hovered() || d.modelOpen {
-		chip.Background(p.Hover)
-	}
-	chip.Children(func() {
-		labelColor := p.Text2
-		if chip.Hovered() || d.modelOpen {
-			labelColor = p.Text
-		}
-		textWidth, _ := c.MeasureText(0, ui.Span{Text: label, Font: monoFont, Size: p.font(fontCaption), Weight: 500})
-		ui.Text(c, label).SingleLine().Width(min(175, textWidth+2)).Shrink(1).Font(monoFont).FontSize(p.font(fontCaption)).TextColor(labelColor).Tooltip(label)
+	var chip ui.Element
+	if isSideChat {
+		tip := label
 		if supports {
 			effortLabel := tr("关")
-			effortColor := p.Text4
 			if v.State.Effort != "" && v.State.Effort != "off" {
 				for _, effort := range effortOptions {
 					if effort.Value == v.State.Effort {
 						effortLabel = tr(effort.Label)
-						effortColor = p.AccentText
 						break
 					}
 				}
 			}
-			// Reserve a fixed slot width sized for the widest effort label ("· 极高" / "· XHigh")
-			// so switching thinking levels never causes the button to jump horizontally.
-			slotW := float32(44)
-			if p.Scale > 0 {
-				slotW *= p.Scale
-			}
-			ui.Text(c, "· "+effortLabel).NoWrap().Shrink(0).Width(slotW).TextAlign(ui.Start).
-				Font(monoFont).FontSize(p.font(fontCaption)).FontWeight(600).TextColor(effortColor)
+			tip += " · " + effortLabel
 		}
-		if svg := icons["ChevronDown"]; svg != nil {
-			arrow := ui.Icon(c, svg).FontSize(11).TextColor(p.Text3).Shrink(0)
-			target := float32(0)
-			if d.modelOpen {
-				target = 180
-			}
-			arrow.AnimatePose(ui.Pose{Rotate: target}, ui.Snappy)
+		chip = ui.ButtonBase(c).Label(tr("切换模型")).Tooltip(tip).Size(30, 30).Center().Radius(8).Shrink(0).Transition(fastMotion)
+		if chip.Hovered() || *openPtr {
+			chip.Background(p.Hover)
 		}
-	})
-	if chip.Clicked() {
-		d.modelOpen = !d.modelOpen
+		chip.Children(func() {
+			icColor := p.Text2
+			if chip.Hovered() || *openPtr {
+				icColor = p.Text
+			}
+			icon(c, "Cpu", 15, icColor)
+		})
+	} else {
+		chip = ui.ButtonBase(c).Label(tr("切换模型")).Height(30).Padding(0, 8).Gap(5).Radius(8).MaxWidth(280).Shrink(0).Transition(fastMotion)
+		if chip.Hovered() || *openPtr {
+			chip.Background(p.Hover)
+		}
+		chip.Children(func() {
+			labelColor := p.Text2
+			if chip.Hovered() || *openPtr {
+				labelColor = p.Text
+			}
+			textWidth, _ := c.MeasureText(0, ui.Span{Text: label, Font: monoFont, Size: p.font(fontCaption), Weight: 500})
+			ui.Text(c, label).SingleLine().Width(min(175, textWidth+2)).Shrink(1).Font(monoFont).FontSize(p.font(fontCaption)).TextColor(labelColor).Tooltip(label)
+			if supports {
+				effortLabel := tr("关")
+				effortColor := p.Text4
+				if v.State.Effort != "" && v.State.Effort != "off" {
+					for _, effort := range effortOptions {
+						if effort.Value == v.State.Effort {
+							effortLabel = tr(effort.Label)
+							effortColor = p.AccentText
+							break
+						}
+					}
+				}
+				// Reserve a fixed slot width sized for the widest effort label ("· 极高" / "· XHigh")
+				// so switching thinking levels never causes the button to jump horizontally.
+				slotW := float32(44)
+				if p.Scale > 0 {
+					slotW *= p.Scale
+				}
+				ui.Text(c, "· "+effortLabel).NoWrap().Shrink(0).Width(slotW).TextAlign(ui.Start).
+					Font(monoFont).FontSize(p.font(fontCaption)).FontWeight(600).TextColor(effortColor)
+			}
+			if svg := icons["ChevronDown"]; svg != nil {
+				arrow := ui.Icon(c, svg).FontSize(11).TextColor(p.Text3).Shrink(0)
+				target := float32(0)
+				if *openPtr {
+					target = 180
+				}
+				arrow.AnimatePose(ui.Pose{Rotate: target}, ui.Snappy)
+			}
+		})
 	}
-	ui.PopoverBase(c, chip, &d.modelOpen, func(panel ui.Element) {
-		available := composerPopover(c, panel, chip, 390, home)
-		popoverMaterial(panel.Key("model-popup").Padding(8), p)
+	if chip.Clicked() {
+		*openPtr = !*openPtr
+	}
+	popupW := float32(390)
+	if isSideChat {
+		popupW = 340
+	}
+	ui.PopoverBase(c, chip, openPtr, func(panel ui.Element) {
+		available := composerPopover(c, panel, chip, popupW, home)
+		popoverMaterial(panel.Key("model-popup-"+v.Key).Padding(8), p)
 		panel.FocusGroup(ui.Vertical)
 		ui.Row(c).FillWidth().Padding(4, 6, 8, 6).Gap(8).Children(func() {
 			ui.Row(c).Grow(1).Height(30).Padding(0, 8).Gap(6).Radius(7).Background(p.Active).Children(func() {
@@ -787,8 +850,12 @@ func (d *desktop) modelMenu(c *ui.Context, p palette, home bool) {
 						}
 					})
 					if row.Clicked() {
-						d.modelOpen = false
-						d.changeState("setModel", map[string]any{"model": m.ID})
+						*openPtr = false
+						params := map[string]any{"model": m.ID}
+						if isSideChat {
+							params["persist"] = false
+						}
+						d.changeState("setModel", params)
 					}
 				}
 			})
@@ -796,7 +863,13 @@ func (d *desktop) modelMenu(c *ui.Context, p palette, home bool) {
 				muted(c, p, fmt.Sprintf(tr("显示前 %d / %d 个匹配模型，可输入关键字缩小范围"), len(filtered), totalMatches)).Padding(4, 10).FontSize(p.font(fontMicro))
 			}
 			ui.Column(c).FillWidth().Padding(12, 10, 8, 10).Margin(6, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(p.BorderSubtle).Children(func() {
-				effortSlider(c, p, v.State.Effort, supports, func(value string) { d.changeState("setThinkingLevel", map[string]any{"level": value}) })
+				effortSlider(c, p, v.State.Effort, supports, func(value string) {
+					params := map[string]any{"level": value}
+					if isSideChat {
+						params["persist"] = false
+					}
+					d.changeState("setThinkingLevel", params)
+				})
 			})
 		}
 		manage := ui.ButtonBase(c).Label(tr("配置 Provider 鉴权与模型")).FillWidth().Height(36).Padding(0, 10).Gap(9).Radius(7).Justify(ui.Start).Margin(2, 0, 0, 0)
@@ -808,7 +881,7 @@ func (d *desktop) modelMenu(c *ui.Context, p palette, home bool) {
 			ui.Text(c, tr("配置 Provider 鉴权与模型")).FontSize(p.font(fontBody)).TextColor(p.Text2)
 		})
 		if manage.Clicked() {
-			d.modelOpen = false
+			*openPtr = false
 			d.openSettings("providers")
 		}
 	})
@@ -946,13 +1019,17 @@ func (d *desktop) contextMeter(c *ui.Context, p palette, home bool) {
 	} else {
 		chip.Tooltip(trf("上下文 %d%%", percent))
 	}
+	ctxOpen := &d.contextOpen
+	if v.isSideChat() {
+		ctxOpen = &v.SideContextOpen
+	}
 	if chip.Clicked() {
-		d.contextOpen = !d.contextOpen
-		if d.contextOpen {
+		*ctxOpen = !*ctxOpen
+		if *ctxOpen {
 			d.refreshState(v)
 		}
 	}
-	ui.PopoverBase(c, chip, &d.contextOpen, func(panel ui.Element) {
+	ui.PopoverBase(c, chip, ctxOpen, func(panel ui.Element) {
 		available := composerPopover(c, panel, chip, 320, home)
 		popoverMaterial(panel.Padding(16), p)
 		ui.Scroll(c).FillWidth().MaxHeight(available - 28).Children(func() {

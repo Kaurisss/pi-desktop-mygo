@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -119,7 +118,7 @@ func paletteFor(preset string) palette {
 			SecondaryAccent: h("#d4d4d8"), SecondarySoft: ui.RGBA(212, 212, 216, 0.10), Selection: ui.RGBA(255, 255, 255, 0.22),
 			Success: h("#34d399"), SuccessSoft: ui.RGBA(52, 211, 153, 0.13), Danger: h("#f87171"), DangerSoft: ui.RGBA(248, 113, 113, 0.14), Warning: h("#fbbf24"), WarningSoft: ui.RGBA(251, 191, 36, 0.14), Info: h("#60a5fa"), InfoSoft: ui.RGBA(96, 165, 250, 0.14),
 			AddBG: ui.RGBA(52, 211, 153, 0.10), AddText: h("#6ee7b7"), AddGutter: ui.RGBA(52, 211, 153, 0.22), RemoveBG: ui.RGBA(248, 113, 113, 0.10), RemoveText: h("#fca5a5"), RemoveGutter: ui.RGBA(248, 113, 113, 0.22),
-			Code: h("#121212"), CodeBorder: ui.RGBA(255, 255, 255, 0.08), Terminal: h("#101010"), TerminalText: h("#e5e7eb"), TerminalDim: h("#8b9299"), Overlay: ui.RGBA(0, 0, 0, 0.56),
+			Code: h("#161719"), CodeBorder: ui.RGBA(255, 255, 255, 0.08), Terminal: h("#1c1e21"), TerminalText: h("#e4e4e7"), TerminalDim: h("#a1a1aa"), Overlay: ui.RGBA(0, 0, 0, 0.56),
 			Ink: h("#ffffff"), InkHover: h("#e4e4e7"), InkText: h("#111111"), Thumb: h("#2a2f34"), Preset: "dark", Dark: true,
 		}
 	}
@@ -132,7 +131,7 @@ func paletteFor(preset string) palette {
 		SecondaryAccent: h("#52525b"), SecondarySoft: ui.RGBA(82, 82, 91, 0.09), Selection: ui.RGBA(17, 17, 17, 0.16),
 		Success: h("#15803d"), SuccessSoft: ui.RGBA(21, 128, 61, 0.10), Danger: h("#dc2626"), DangerSoft: ui.RGBA(220, 38, 38, 0.09), Warning: h("#b45309"), WarningSoft: ui.RGBA(180, 83, 9, 0.11), Info: h("#1d4ed8"), InfoSoft: ui.RGBA(29, 78, 216, 0.10),
 		AddBG: ui.RGBA(21, 128, 61, 0.08), AddText: h("#166534"), AddGutter: ui.RGBA(21, 128, 61, 0.18), RemoveBG: ui.RGBA(220, 38, 38, 0.08), RemoveText: h("#991b1b"), RemoveGutter: ui.RGBA(220, 38, 38, 0.18),
-		Code: h("#f7f7f8"), CodeBorder: ui.RGBA(0, 0, 0, 0.075), Terminal: h("#141414"), TerminalText: h("#e5e7eb"), TerminalDim: h("#9ca3af"), Overlay: ui.RGBA(0, 0, 0, 0.26),
+		Code: h("#f4f4f5"), CodeBorder: ui.RGBA(0, 0, 0, 0.085), Terminal: h("#f4f4f5"), TerminalText: h("#18181b"), TerminalDim: h("#52525b"), Overlay: ui.RGBA(0, 0, 0, 0.26),
 		Ink: h("#111111"), InkHover: h("#27272a"), InkText: h("#ffffff"), Thumb: h("#ffffff"), Preset: "light", Dark: false,
 	}
 }
@@ -196,16 +195,6 @@ func (d *desktop) theme(c *ui.Context) palette {
 		c.DisableAnimations()
 	}
 	return p
-}
-
-// addSpecularTop paints a subtle 1px top highlight edge to give engineered panels crisp elevation.
-func addSpecularTop(e ui.Element, p palette, inset float32) ui.Element {
-	return e.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-		if r.W <= inset*2 {
-			return
-		}
-		painter.Fill(ui.Rect{X: r.X + inset, Y: r.Y + 1, W: r.W - inset*2, H: 1}, p.BorderSpecular, 0)
-	})
 }
 
 func icon(c *ui.Context, name string, size float32, color ui.Color) {
@@ -294,12 +283,6 @@ func muted(c *ui.Context, p palette, text string) ui.Element {
 
 func spinner(c *ui.Context, p palette) {
 	ring(c, 14, p.Text3)
-}
-
-// glassy fills e with Liquid Glass, rounded by radius, as macOS 26 floats
-// its bars, buttons and popovers; tint colors it a little, by its alpha.
-func glassy(e ui.Element, radius float32, tint ui.Color) ui.Element {
-	return e.Radius(radius).Material(glass.Glass{Tint: tint})
 }
 
 func formatDuration(d time.Duration) string {

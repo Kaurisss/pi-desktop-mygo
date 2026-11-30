@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 	"pi.desktop/internal/model"
 )
@@ -181,9 +180,8 @@ func (d *desktop) overlays(c *ui.Context, p palette) {
 			Transition(ui.ElementTransition{Duration: 240 * time.Millisecond, Ease: ui.CubicBezier(0.2, 0.9, 0.25, 1), Enter: &ui.Motion{Scale: 0.96, Opacity: 0}, Exit: &ui.Motion{Scale: 0.98, Opacity: 0}})
 		switch d.modal {
 		case "palette":
-			// Spotlight: Liquid Glass high on the window rather than a sheet.
 			back.Material(modalBackdrop{p.Overlay.Alpha(0.12)})
-			panel.Width(680).Radius(13).Material(glass.Glass{Tint: p.Elevated.Alpha(0.78)}).Margin(110, ui.Auto, ui.Auto, ui.Auto)
+			panel.Width(680).Radius(13).Margin(110, ui.Auto, ui.Auto, ui.Auto)
 			d.commandPalette(c, p, panel)
 		case "shortcuts":
 			ui.Row(c).Height(60).Padding(0, 16, 0, 24).Children(func() {
@@ -402,7 +400,7 @@ var shortcutGroups = []struct {
 	{"常用", [][2]string{{"Ctrl K", "搜索操作与任务"}, {"Ctrl N", "新建任务"}, {"Ctrl T", "新建并行会话"}, {"Ctrl ,", "打开设置"}, {"Ctrl /", "查看快捷键"}, {"Ctrl Shift F", "搜索任务"}}},
 	{"任务", [][2]string{{"Enter", "发送（可改为 Ctrl Enter）"}, {"Shift Enter", "换行"}, {"Ctrl .", "停止当前任务"}, {"↑ / ↓", "在空输入框中浏览历史"}, {"/ · @", "命令与文件引用"}, {"Ctrl L", "清空当前视图"}}},
 	{"审批", [][2]string{{"Y", "批准执行"}, {"A", "本会话始终允许该工具"}, {"P", "写入项目规则"}, {"N / Esc", "拒绝"}}},
-	{"界面", [][2]string{{"Ctrl B", "收拢任务侧栏"}, {"Ctrl Shift B", "收拢工作台"}, {"Alt 1-4", "切换并行会话标签"}, {"Ctrl 1-4", "切换工作台标签"}, {"Ctrl Shift L", "切换主题预设"}, {"Ctrl Shift [ / ]", "切换到上 / 下一个任务"}}},
+	{"界面", [][2]string{{"Ctrl B", "收拢任务侧栏"}, {"Ctrl Shift B", "收拢工作台"}, {"Alt 1-4", "切换并行会话标签"}, {"Ctrl 1-4", "切换工作台标签"}, {"Ctrl Shift M", "新建侧边聊天"}, {"Ctrl Shift L", "切换主题预设"}, {"Ctrl Shift [ / ]", "切换到上 / 下一个任务"}}},
 }
 
 func shortcutList(c *ui.Context, p palette) {

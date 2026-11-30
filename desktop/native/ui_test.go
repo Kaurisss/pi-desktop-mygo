@@ -145,37 +145,27 @@ func TestWorkPanelCollapseControlStaysInsideToolbar(t *testing.T) {
 					r.ui.Frame()
 					r.ui.Advance(time.Second)
 					collapse, ok := r.ui.Find("收拢右侧面板")
-					refresh, refreshOK := r.ui.Find("刷新工作区")
-					if !ok || !refreshOK || collapse.X < 1500-width || collapse.X+collapse.W > 1492 || collapse.W < 28 || refresh.X+refresh.W > 1492 || refresh.W < 28 {
-						t.Fatalf("toolbar controls clipped or duplicated: collapse=%+v refresh=%+v", collapse, refresh)
+					expand, expandOK := r.ui.Find("加宽右侧面板")
+					if !ok || !expandOK || collapse.X < 1500-width || collapse.X+collapse.W > 1492 || collapse.W < 28 || expand.X+expand.W > 1492 || expand.W < 26 {
+						t.Fatalf("toolbar controls clipped or duplicated: collapse=%+v expand=%+v", collapse, expand)
 					}
 					track, trackOK := r.ui.Find("工作区")
-					if !trackOK || refresh.X < track.X+track.W+2 || collapse.X < refresh.X+refresh.W+2 {
-						t.Fatalf("refresh and collapse must stay outside tabs on the right: track=%+v refresh=%+v collapse=%+v", track, refresh, collapse)
+					if !trackOK || expand.X < track.X+track.W+2 || collapse.X < expand.X+expand.W+2 {
+						t.Fatalf("expand and collapse must stay outside tabs on the right: track=%+v expand=%+v collapse=%+v", track, expand, collapse)
 					}
-					var firstTabY float32
-					for index, tab := range workTabs {
-						if tab.Label == "文件" {
-							// "文件" is also a top-left titlebar menu; verify tab 1 via shortcut.
-							r.ui.Key(ui.Cmd, ui.Key2)
-							if r.d.tab != 1 {
-								t.Fatal("tab 文件 shortcut failed")
-							}
-							continue
+					// Verify New Tab hub cards & shortcuts open respective tabs cleanly.
+					if r.d.activeWorkTabPtr().Kind == "newtab" {
+						if !r.ui.HasText("搜索文件或输入 URL") || !r.ui.HasText("侧边聊天") || !r.ui.HasText("变更") {
+							t.Fatal("new tab hub missing omnibox or action tiles")
 						}
-						rect, found := r.ui.Find(tab.Label)
-						if !found || rect.W <= 0 || rect.X < track.X || rect.X+rect.W > track.X+track.W+0.5 || rect.Y < track.Y || rect.Y+rect.H > track.Y+track.H+0.5 {
-							t.Fatalf("tab %s is clipped: tab=%+v track=%+v", tab.Label, rect, track)
-						}
-						if index == 0 {
-							firstTabY = rect.Y
-						} else if width >= 400 && fontScale == 1 && rect.Y != firstTabY {
-							t.Fatalf("normal-width toolbar should keep all four tabs on one row: %s", tab.Label)
-						}
-						click(t, r.ui, tab.Label)
-						if r.d.tab != index {
-							t.Fatalf("tab %s cannot be clicked without scrolling", tab.Label)
-						}
+					}
+					r.ui.Key(ui.Cmd, ui.Key2)
+					if r.d.tab != 1 || r.d.activeWorkTabPtr().Kind != "files" {
+						t.Fatal("tab 文件 shortcut failed")
+					}
+					r.ui.Key(ui.Cmd, ui.Key1)
+					if r.d.tab != 0 || r.d.activeWorkTabPtr().Kind != "changes" {
+						t.Fatal("tab 变更 shortcut failed")
 					}
 					click(t, r.ui, "收拢右侧面板")
 					if !r.d.preferences.RightCollapsed {
@@ -551,8 +541,8 @@ func TestSessionRoutingAndStreaming(t *testing.T) {
 
 func TestHistoryToolGroupingAndPreview(t *testing.T) {
 	r := newTestRig(t, "conversation")
-	if !r.ui.HasText("已执行 4 个操作") {
-		t.Fatal("tool group missing")
+	if !r.ui.HasText("编辑了文件、查看了文件、运行了命令、搜索了代码") {
+		t.Fatal("tool group summary missing")
 	}
 	if !r.ui.HasText(`mode := "system"`) {
 		t.Fatal("edit diff missing")
@@ -562,6 +552,10 @@ func TestHistoryToolGroupingAndPreview(t *testing.T) {
 		t.Fatal("edit details did not collapse")
 	}
 	click(t, r.ui, "编辑 desktop/native/shell.go")
+	click(t, r.ui, "运行 go test ./...")
+	if !r.ui.HasText("Shell") || !r.ui.HasText("成功") {
+		t.Fatal("expanded shell card missing header or success status")
+	}
 	r.d.tab = 3
 	r.d.current().Tasks = []model.Task{{ID: "one", Title: "Read changes", Status: "done"}}
 	r.ui.Frame()

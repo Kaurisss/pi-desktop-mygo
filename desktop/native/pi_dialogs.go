@@ -17,17 +17,59 @@ type extensionDialogState struct {
 }
 
 func (d *desktop) handleExtensionUIRequest(clientKey, sessionID string, req model.ExtensionUIRequest) {
-	v := d.views[clientKey]
-	if v == nil && sessionID != "" {
-		for _, candidate := range d.views {
-			if candidate.SessionID == sessionID {
-				v = candidate
-				break
+	if req.Method == "closeDialog" {
+		if d.extDialog != nil && d.extDialog.Request.ID == req.ID {
+			d.extDialog = nil
+			d.promoteNextExtensionDialog()
+		} else {
+			d.extDialogQueue = slices.DeleteFunc(d.extDialogQueue, func(q model.ExtensionUIRequest) bool {
+				return q.ID == req.ID
+			})
+		}
+		return
+	}
+
+	var v *conversation
+	if isSideChatKey(clientKey) {
+		if d.sideChats != nil {
+			v = d.sideChats[clientKey]
+		}
+		if v == nil {
+			return
+		}
+	} else {
+		if clientKey != "" {
+			v = d.views[clientKey]
+			if v == nil && d.sideChats != nil {
+				v = d.sideChats[clientKey]
 			}
+		}
+		if v == nil && sessionID != "" {
+			for _, candidate := range d.views {
+				if candidate.SessionID == sessionID {
+					v = candidate
+					break
+				}
+			}
+			if v == nil && d.sideChats != nil {
+				for _, candidate := range d.sideChats {
+					if candidate.SessionID == sessionID {
+						v = candidate
+						break
+					}
+				}
+			}
+		}
+		if v == nil {
+			if clientKey != "" || sessionID != "" {
+				// Event targets a closed conversation or another window; drop it.
+				return
+			}
+			v = d.mainConversation()
 		}
 	}
 	if v == nil {
-		v = d.current()
+		return
 	}
 
 	switch req.Method {
@@ -58,12 +100,16 @@ func (d *desktop) handleExtensionUIRequest(clientKey, sessionID string, req mode
 		}
 		v.State.Widgets = widgets
 	case "setTitle":
-		if d.window != nil && strings.TrimSpace(req.Title) != "" {
+		if !v.isSideChat() && d.window != nil && strings.TrimSpace(req.Title) != "" {
 			d.window.SetTitle(req.Title)
 		}
 	case "set_editor_text":
 		v.Draft = req.Text
-		d.focusPrompt = true
+		if v.isSideChat() {
+			v.SideFocusPrompt = true
+		} else {
+			d.focusPrompt = true
+		}
 	case "openUrl":
 		if req.URL != "" {
 			url := req.URL
@@ -78,15 +124,6 @@ func (d *desktop) handleExtensionUIRequest(clientKey, sessionID string, req mode
 		d.toast(title, req.Message, "info")
 		if req.UserCode != "" {
 			d.enqueueExtensionDialog(req)
-		}
-	case "closeDialog":
-		if d.extDialog != nil && d.extDialog.Request.ID == req.ID {
-			d.extDialog = nil
-			d.promoteNextExtensionDialog()
-		} else {
-			d.extDialogQueue = slices.DeleteFunc(d.extDialogQueue, func(q model.ExtensionUIRequest) bool {
-				return q.ID == req.ID
-			})
 		}
 	case "confirm", "select", "input", "editor":
 		d.enqueueExtensionDialog(req)

@@ -16,9 +16,10 @@ import (
 
 var toolNames = map[string]struct{ Label, Done, Icon string }{
 	"read": {"读取", "已读取", "FileText"}, "ls": {"浏览", "已浏览", "FolderOpen"},
-	"grep": {"搜索", "已搜索", "Search"}, "edit": {"编辑", "已编辑", "PencilLine"},
-	"write": {"写入", "已写入", "FilePlus2"}, "bash": {"运行", "已运行", "Terminal"}, "powershell": {"运行", "已运行", "Terminal"},
-	"delegate": {"子助手", "已委派", "Users"}, "read_artifact": {"读取归档", "已读取归档", "Archive"},
+	"grep": {"搜索", "已搜索", "Search"}, "find": {"查找", "已查找", "Search"},
+	"edit": {"编辑", "已编辑", "Pencil"}, "write": {"创建", "已创建", "Pencil"},
+	"bash": {"运行", "已运行", "SquareTerminal"}, "powershell": {"运行", "已运行", "SquareTerminal"},
+	"delegate": {"子助手", "已委派", "Bot"}, "read_artifact": {"读取归档", "已读取归档", "Archive"},
 }
 
 func toolTarget(item *model.FeedItem) string {
@@ -57,8 +58,7 @@ func (d *desktop) feedTaskStrip(c *ui.Context, p palette, v *conversation) {
 				ui.Text(c, tr("任务进度")).FontSize(p.font(fontCaption)).FontWeight(550).TextColor(p.Text3)
 				ui.Spacer(c)
 				if iconButton(c, p, "ArrowUpRight", tr("查看任务进度")).Size(20, 20).Clicked() {
-					d.tab = 3
-					d.preview = nil
+					d.openWorkKind("tasks")
 					d.preferences.RightCollapsed = false
 					d.persist()
 				}
@@ -134,10 +134,20 @@ func (d *desktop) feed(c *ui.Context, p palette) {
 			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(16).PassThrough().Material(glass.ScrollEdge{Background: p.Main})
 			if !v.List.AtEnd() {
 				ui.Row(c).Absolute().Bottom(bottom - 4).Left(0).Right(0).Justify(ui.Center).PassThrough().Children(func() {
-					back := glassy(ui.ButtonBase(c).Label(tr("回到最新")).Height(30).Padding(0, 12, 0, 10).Gap(6).Border(1, p.Border), 7, p.Elevated.Alpha(0.84)).Transition(enterMotion)
+					back := ui.ButtonBase(c).Label(tr("回到最新")).Size(32, 32).Center().Radius(99).Background(p.Elevated).Border(1, p.Border).Transition(enterMotion)
+					if p.Dark {
+						back.Shadow(0, 4, 14, -2, ui.RGBA(0, 0, 0, 0.45))
+					} else {
+						back.Shadow(0, 3, 10, -2, ui.RGBA(0, 0, 0, 0.10))
+					}
+					iconColor := p.Text2
+					if back.Hovered() {
+						back.Background(p.Subtle)
+						iconColor = p.Text
+					}
+					back.Tooltip(tr("回到最新"))
 					back.Children(func() {
-						icon(c, "ArrowDown", 14, p.Text2)
-						ui.Text(c, tr("回到最新")).NoWrap().FontSize(p.font(fontSmall)).FontWeight(550).TextColor(p.Text2)
+						icon(c, "ArrowDown", 15, iconColor)
 					})
 					if back.Clicked() {
 						v.List.ScrollToEnd()
@@ -197,7 +207,6 @@ func (d *desktop) message(c *ui.Context, p palette, item *model.FeedItem, last b
 			if !p.Dark {
 				card.Shadow(0, 1, 3, 0, ui.RGBA(20, 20, 19, 0.05))
 			}
-			addSpecularTop(card, p, 10)
 			card.Children(func() {
 				ui.Row(c).Gap(6).Children(func() {
 					ui.Text(c, "USER PROMPT").Font(monoFont).FontSize(p.font(fontMicro)).FontWeight(600).TextColor(p.Text3)
@@ -234,20 +243,25 @@ func (d *desktop) message(c *ui.Context, p palette, item *model.FeedItem, last b
 			d.markdown(c, p, item.Text)
 			if item.Pending {
 				pulse(c, 8, 16, 2, p.Text3, time.Second, 0.15, 1)
-			} else {
-				actions := ui.Row(c).Height(28).Gap(2).Margin(2, 0, 0, -4)
-				if !last && !turn.Hovered() && !turn.FocusWithin() {
-					actions.Opacity(0)
-				}
-				actions.Transition(fastMotion).Children(func() {
-					if last {
-						ui.Box(c).Size(28, 28).Center().Children(func() { spark(c, 16, p.Accent, false) })
-					}
+			} else if last {
+				actions := ui.Row(c).Height(28).Gap(2).Margin(2, 0, 0, -4).Transition(fastMotion)
+				actions.Children(func() {
+					ui.Box(c).Size(28, 28).Center().Children(func() { spark(c, 16, p.Accent, false) })
 					if iconButton(c, p, "Copy", tr("复制回复")).Size(28, 28).Clicked() {
 						c.WriteClipboard(item.Text)
 					}
-					if !v.Busy && last && iconButton(c, p, "RotateCcw", tr("重新生成")).Size(28, 28).Clicked() {
+					if !v.Busy && iconButton(c, p, "RotateCcw", tr("重新生成")).Size(28, 28).Clicked() {
 						d.promptRetry()
+					}
+				})
+			} else {
+				actions := ui.Row(c).Absolute().Top(-2).Right(0).Height(26).Gap(2).Transition(fastMotion)
+				if !turn.Hovered() && !turn.FocusWithin() {
+					actions.Opacity(0)
+				}
+				actions.Children(func() {
+					if iconButton(c, p, "Copy", tr("复制回复")).Size(26, 26).Clicked() {
+						c.WriteClipboard(item.Text)
 					}
 				})
 			}
@@ -335,6 +349,14 @@ func disclosure(c *ui.Context, p palette, open bool) {
 	chevron.AnimatePose(ui.Pose{Rotate: turn}, ui.Snappy)
 }
 
+func formatCompactDuration(d time.Duration) string {
+	seconds := max(0, int(d.Seconds()))
+	if seconds < 60 {
+		return fmtInt(seconds) + "s"
+	}
+	return fmtInt(seconds/60) + "m " + fmtInt(seconds%60) + "s"
+}
+
 func (d *desktop) reasoningView(c *ui.Context, p palette, item *model.FeedItem) {
 	v := d.current()
 	key := "reasoning-" + item.ID
@@ -342,26 +364,26 @@ func (d *desktop) reasoningView(c *ui.Context, p palette, item *model.FeedItem) 
 	if !stored {
 		open = item.Pending
 	}
-	root := ui.Column(c.Key(key)).FillWidth().Gap(6).Transition(enterMotion)
+	root := ui.Column(c.Key(key)).FillWidth().Gap(4).Transition(enterMotion)
 	scroll := ui.Local(root, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
 	root.Children(func() {
 		label := tr("思考过程")
 		if !item.Pending && !item.StartedAt.IsZero() && !item.EndedAt.IsZero() {
-			label = trf("思考了 %s", formatDuration(item.EndedAt.Sub(item.StartedAt)))
+			label = trf("用时 %s", formatCompactDuration(item.EndedAt.Sub(item.StartedAt)))
 		} else if item.Interrupted {
 			label = tr("思考已中断")
 		}
-		head := ui.ButtonBase(c).Label(tr("思考过程")).Description(tr("模型接口返回的推理内容")).Expanded(open).Height(28).Padding(0, 8, 0, 6).Gap(6).Radius(7).Justify(ui.Start).Transition(fastMotion)
+		head := ui.ButtonBase(c).Label(tr("思考过程")).Description(tr("模型接口返回的推理内容")).Expanded(open).Height(26).Padding(0, 6, 0, 0).Gap(6).Radius(6).Justify(ui.Start).Transition(fastMotion)
+		textColor := p.Text3
 		if head.Hovered() {
-			head.Background(p.Hover)
+			textColor = p.Text2
 		}
 		head.Children(func() {
 			if item.Pending {
-				spark(c, 14, p.Accent, true)
-				shimmer(c, p, tr("正在思考…")).FontSize(p.font(fontSmall))
+				spark(c, 13, p.Accent, true)
+				shimmer(c, p, tr("正在思考…")).FontSize(p.font(fontBody))
 			} else {
-				icon(c, "Clock", 14, p.Text3)
-				ui.Text(c, label).NoWrap().FontSize(p.font(fontSmall)).TextColor(p.Text3)
+				ui.Text(c, label).NoWrap().FontSize(p.font(fontBody)).TextColor(textColor)
 			}
 			disclosure(c, p, open)
 		})
@@ -372,173 +394,150 @@ func (d *desktop) reasoningView(c *ui.Context, p palette, item *model.FeedItem) 
 			if item.Pending && scroll.Y >= scroll.MaxY-1 {
 				scroll.Y = math.MaxFloat32
 			}
-			ui.Scroll(c).FillWidth().MaxHeight(220).TrackScroll(scroll).Margin(0, 0, 4, 13).Padding(2, 12, 2, 14).BorderWidth(0, 0, 0, 2).BorderColor(p.Border).Transition(enterMotion).Children(func() {
+			ui.Scroll(c).FillWidth().MaxHeight(220).TrackScroll(scroll).Margin(2, 0, 4, 7).Padding(2, 12, 2, 16).BorderWidth(0, 0, 0, 1).BorderColor(p.BorderSubtle).Transition(enterMotion).Children(func() {
 				ui.Text(c, item.Text).FillWidth().Selectable().FontSize(p.font(fontSmall)).LineHeight(1.65).TextColor(p.Text3)
 			})
 		}
 	})
 }
 
-// toolMeta is the short result a step shows at its end: lines read,
-// matches found, lines changed, the exit of a command.
-func (d *desktop) toolMeta(c *ui.Context, p palette, item *model.FeedItem) {
-	if item.Pending {
-		return
+func countOutputLines(s string) int {
+	s = strings.TrimRight(s, "\n")
+	if s == "" {
+		return 0
 	}
-	lines := func(s string) int {
-		s = strings.TrimRight(s, "\n")
-		if s == "" {
-			return 0
-		}
-		return strings.Count(s, "\n") + 1
-	}
-	small := func(text string, color ui.Color) {
-		ui.Text(c, text).NoWrap().Shrink(0).Font(monoFont).FontSize(p.font(fontCaption)).TextColor(color)
-	}
-	if !item.Success && !item.Interrupted {
-		small(tr("失败"), p.Danger)
-		return
-	}
-	switch item.Name {
-	case "read":
-		if n := lines(item.Output); n > 0 {
-			small(trf("%d 行", n), p.Text4)
-		}
-	case "grep":
-		if n := lines(item.Output); n > 0 {
-			small(trf("%d 处匹配", n), p.Text4)
-		}
-	case "edit", "write":
-		add, del := 0, 0
-		for _, line := range d.itemDiff(item) {
-			switch line.Type {
-			case "add":
-				add++
-			case "remove":
-				del++
-			}
-		}
-		if add+del > 0 {
-			d.diffStat(c, p, add, del)
-		}
-	case "bash", "powershell":
-		if item.Success {
-			ui.Row(c).Gap(4).Shrink(0).Children(func() {
-				icon(c, "Check", 12, p.Success)
-				small(tr("完成"), p.Success)
-			})
-		}
-	}
-	if !item.StartedAt.IsZero() && !item.EndedAt.IsZero() {
-		small(fmt.Sprintf("%.1fs", item.EndedAt.Sub(item.StartedAt).Seconds()), p.Text4)
-	}
+	return strings.Count(s, "\n") + 1
 }
 
-// toolGroup is the activity of a turn: what the agent did, in a card that
-// sums it up, and opens on a timeline of each step.
+// toolGroupSummary produces a concise Codex-style summary phrase and icon for a
+// group of tool operations (e.g. "编辑了文件、运行了命令、搜索了代码").
+func toolGroupSummary(tools []*model.FeedItem, running bool) (string, string) {
+	has := map[string]bool{}
+	for _, item := range tools {
+		switch item.Name {
+		case "edit", "write":
+			has["edit"] = true
+		case "read", "ls":
+			has["read"] = true
+		case "bash", "powershell":
+			has["bash"] = true
+		case "grep", "find":
+			has["search"] = true
+		case "delegate":
+			has["delegate"] = true
+		default:
+			has["other"] = true
+		}
+	}
+	type cat struct {
+		key, done, active, icon string
+	}
+	order := []cat{
+		{"edit", "编辑了文件", "正在编辑文件", "Pencil"},
+		{"read", "查看了文件", "正在查看文件", "FileText"},
+		{"bash", "运行了命令", "正在运行命令", "SquareTerminal"},
+		{"search", "搜索了代码", "正在搜索代码", "Search"},
+		{"delegate", "委派了子任务", "委派了子任务", "Bot"},
+		{"other", "执行了操作", "正在执行操作", "Hammer"},
+	}
+	var parts []string
+	groupIcon := "Hammer"
+	for _, entry := range order {
+		if !has[entry.key] {
+			continue
+		}
+		if len(parts) == 0 {
+			groupIcon = entry.icon
+		}
+		if running {
+			parts = append(parts, tr(entry.active))
+		} else {
+			parts = append(parts, tr(entry.done))
+		}
+	}
+	if len(parts) == 0 {
+		if running {
+			return tr("正在执行操作"), groupIcon
+		}
+		return tr("执行了操作"), groupIcon
+	}
+	return strings.Join(parts, tr("、")), groupIcon
+}
+
+// toolGroup is the activity of a turn: a quiet borderless summary header on
+// the canvas that expands onto a vertical rail of individual operations.
 func (d *desktop) toolGroup(c *ui.Context, p palette, row model.FeedRow) {
 	v := d.current()
 	running := false
-	counts := map[string]int{}
 	failed := 0
-	var elapsed time.Duration
 	for _, item := range row.Tools {
 		if item.Pending {
 			running = true
 		}
-		if item.Name == "powershell" {
-			counts["bash"]++
-		} else {
-			counts[item.Name]++
-		}
 		if !item.Success && !item.Pending && !item.Interrupted {
 			failed++
 		}
-		if !item.StartedAt.IsZero() && !item.EndedAt.IsZero() {
-			elapsed += item.EndedAt.Sub(item.StartedAt)
-		}
 	}
-	single := len(row.Tools) == 1
-	open, stored := v.Open["group-"+row.ID]
-	if !stored {
-		open = running || d.preferences.ExpandTools || single
-	}
-	if single {
+	if len(row.Tools) == 1 {
 		d.tool(c, p, row.Tools[0], false)
 		return
 	}
-	var statPills []string
-	for _, entry := range []struct{ Name, Format string }{{"read", tr("读取 %d")}, {"grep", tr("搜索 %d")}, {"edit", tr("编辑 %d")}, {"write", tr("写入 %d")}, {"bash", tr("命令 %d")}, {"delegate", tr("委派 %d")}} {
-		if count := counts[entry.Name]; count > 0 {
-			statPills = append(statPills, fmt.Sprintf(entry.Format, count))
-		}
+	open, stored := v.Open["group-"+row.ID]
+	if !stored {
+		open = running || d.preferences.ExpandTools
 	}
-	group := ui.Column(c).Border(1, p.BorderSubtle).Radius(10).Background(p.Subtle.Alpha(0.85)).Clip().Transition(fastMotion)
-	if open {
-		group.BorderColor(p.Border)
-	}
-	group.Children(func() {
-		label := fmt.Sprintf(tr("已执行 %d 个操作"), len(row.Tools))
-		if running {
-			label = fmt.Sprintf(tr("正在执行 %d 个操作"), len(row.Tools))
-		}
-		head := ui.ButtonBase(c).Label(label).Expanded(open).FillWidth().Height(40).Gap(8).Padding(0, 14).Transition(fastMotion)
-		if head.Hovered() {
-			head.Background(p.Hover)
+	label, groupIcon := toolGroupSummary(row.Tools, running)
+	ui.Column(c).FillWidth().Gap(2).Children(func() {
+		head := ui.ButtonBase(c).Label(label).Expanded(open).Height(28).Gap(8).Padding(0, 6, 0, 0).Radius(6).Justify(ui.Start).Transition(fastMotion)
+		headerColor := p.Text3
+		if head.Hovered() || running {
+			headerColor = p.Text2
 		}
 		head.Children(func() {
-			if running {
-				ring(c, 14, p.Accent)
-			} else {
-				icon(c, "Layers", 14, p.Accent)
-			}
-			ui.Text(c, label).NoWrap().Shrink(0).FontSize(p.font(fontBody)).FontWeight(550).TextColor(p.Text)
-			ui.Spacer(c)
-			ui.Row(c).Gap(5).Shrink(1).MinWidth(0).Children(func() {
-				for _, pill := range statPills {
-					ui.Text(c, pill).Font(monoFont).FontSize(p.font(fontMicro)).Padding(2, 6).Radius(4).
-						Background(p.Elevated).Border(1, p.BorderSubtle).TextColor(p.Text3).NoWrap().Shrink(0)
-				}
-				if failed > 0 {
-					ui.Text(c, fmt.Sprintf(tr("%d 个失败"), failed)).Font(monoFont).FontSize(p.font(fontMicro)).Padding(2, 6).Radius(4).
-						Background(p.DangerSoft).TextColor(p.Danger).NoWrap().Shrink(0)
-				}
-				if elapsed > 0 && !running {
-					ui.Text(c, fmt.Sprintf("%.1fs", elapsed.Seconds())).Font(monoFont).FontSize(p.font(fontMicro)).
-						TextColor(p.Text3).NoWrap().Shrink(0).Padding(2, 2)
+			ui.Box(c).Size(15, 15).Center().Shrink(0).Children(func() {
+				if running {
+					ring(c, 13, p.Text3)
+				} else {
+					icon(c, groupIcon, 14, headerColor)
 				}
 			})
+			ui.Text(c, label).SingleLine().Shrink(1).MinWidth(0).FontSize(p.font(fontBody)).TextColor(headerColor)
+			if failed > 0 {
+				ui.Text(c, "· "+fmt.Sprintf(tr("%d 个失败"), failed)).NoWrap().Shrink(0).FontSize(p.font(fontCaption)).TextColor(p.Danger)
+			}
 			disclosure(c, p, open)
 		})
 		if head.Clicked() {
 			v.Open["group-"+row.ID] = !open
 		}
 		if open {
-			ui.Column(c).Padding(6, 10, 10, 10).BorderWidth(1, 0, 0, 0).BorderColor(p.BorderSubtle).Transition(ui.ElementTransition{Duration: 240 * time.Millisecond, Ease: ui.CubicBezier(0.2, 0.8, 0.2, 1), Enter: &ui.Motion{Collapse: true}, Exit: &ui.Motion{Collapse: true}}).Children(func() {
-				for i, item := range row.Tools {
-					d.step(c, p, item, i < len(row.Tools)-1)
-				}
-			})
+			ui.Column(c).FillWidth().Margin(2, 0, 4, 7).Padding(2, 0, 2, 16).BorderWidth(0, 0, 0, 1).BorderColor(p.BorderSubtle).Gap(6).
+				Transition(ui.ElementTransition{Duration: 220 * time.Millisecond, Ease: ui.CubicBezier(0.2, 0.8, 0.2, 1), Enter: &ui.Motion{Collapse: true}, Exit: &ui.Motion{Collapse: true}}).
+				Children(func() {
+					for _, item := range row.Tools {
+						d.step(c, p, item)
+					}
+				})
 		}
 		if !open {
 			for _, item := range row.Tools {
 				if item.Success && len(item.Attachments) > 0 {
-					ui.Column(c).Padding(0, 14, 14).Children(func() { d.readImages(c, p, item.Attachments) })
+					ui.Column(c).Margin(4, 0, 4, 23).Children(func() { d.readImages(c, p, item.Attachments) })
 				}
 			}
 		}
 	})
 }
 
-// tool shows one step on its own, as a group of one.
+// tool shows one step directly on the canvas without a heavy card wrapper.
 func (d *desktop) tool(c *ui.Context, p palette, item *model.FeedItem, force bool) {
-	ui.Column(c).Border(1, p.BorderSubtle).Radius(10).Background(p.Subtle.Alpha(0.85)).Padding(4, 10).Clip().Children(func() {
-		d.stepWith(c, p, item, false, force)
+	ui.Column(c).FillWidth().Margin(2, 0).Children(func() {
+		d.stepWith(c, p, item, force)
 	})
 }
 
-func (d *desktop) step(c *ui.Context, p palette, item *model.FeedItem, more bool) {
-	d.stepWith(c, p, item, more, false)
+func (d *desktop) step(c *ui.Context, p palette, item *model.FeedItem) {
+	d.stepWith(c, p, item, false)
 }
 
 func (d *desktop) openChildSession(v *conversation, childID string) {
@@ -558,16 +557,17 @@ func (d *desktop) openChildSession(v *conversation, childID string) {
 	})
 }
 
-// stepWith is a step of the timeline: its icon on the line that joins the
-// steps, what it did and to what, its result, and what it showed, opened.
-func (d *desktop) stepWith(c *ui.Context, p palette, item *model.FeedItem, more, force bool) {
+// stepWith renders a single operation row: muted outline icon, concise action
+// line (command, search query, or edited file + diff stat), and optional
+// expanded output/diff/Shell panel directly below.
+func (d *desktop) stepWith(c *ui.Context, p palette, item *model.FeedItem, force bool) {
 	v := d.current()
 	meta := toolNames[item.Name]
 	meta.Label, meta.Done = tr(meta.Label), tr(meta.Done)
 	if meta.Label == "" {
 		meta.Label = item.Name
 		meta.Done = item.Name
-		meta.Icon = "Wrench"
+		meta.Icon = "Hammer"
 	}
 	waiting := false
 	for _, approval := range v.Items {
@@ -577,108 +577,126 @@ func (d *desktop) stepWith(c *ui.Context, p palette, item *model.FeedItem, more,
 	}
 	open, stored := v.Open["tool-"+item.ID]
 	if !stored {
-		open = force || d.preferences.ExpandTools || (item.Pending && (item.Name == "bash" || item.Name == "powershell") && !waiting) || ((item.Name == "edit" || item.Name == "write") && item.Success)
+		open = force || d.preferences.ExpandTools || (item.Pending && (item.Name == "bash" || item.Name == "powershell") && !waiting)
 	}
-	ui.Row(c).AlignItems(ui.Stretch).Gap(10).Children(func() {
-		ui.Column(c).Width(20).AlignItems(ui.Center).Shrink(0).Children(func() {
-			ui.Box(c).Height(32).Center().Children(func() {
-				switch {
-				case item.Pending && !waiting:
-					ring(c, 14, p.Accent)
-				case !item.Success && !item.Pending && !item.Interrupted:
-					icon(c, meta.Icon, 14, p.Danger)
-				case item.Name == "delegate":
-					icon(c, meta.Icon, 14, p.SecondaryAccent)
-				default:
-					icon(c, meta.Icon, 14, p.Text3)
+	isShell := item.Name == "bash" || item.Name == "powershell"
+	isEdit := item.Name == "edit" || item.Name == "write"
+	ui.Column(c).FillWidth().Gap(6).Children(func() {
+		head := ui.ButtonBase(c).Label(meta.Label+" "+toolTarget(item)).Expanded(open).FillWidth().Height(26).Gap(8).Padding(0, 4, 0, 0).Radius(6).Justify(ui.Start).Transition(fastMotion)
+		active := open || head.Hovered() || item.Pending
+		textColor := p.Text3
+		if open || (isShell && active) {
+			textColor = p.Text
+		} else if active {
+			textColor = p.Text2
+		}
+		iconColor := p.Text3
+		switch {
+		case !item.Success && !item.Pending && !item.Interrupted:
+			iconColor = p.Danger
+		case item.Name == "delegate":
+			iconColor = p.SecondaryAccent
+		case active:
+			iconColor = p.Text2
+		}
+		head.Children(func() {
+			ui.Box(c).Size(16, 16).Center().Shrink(0).Children(func() {
+				if item.Pending && !waiting {
+					ring(c, 13, p.Text3)
+				} else {
+					icon(c, meta.Icon, 14, iconColor)
 				}
 			})
-			if more {
-				ui.Box(c).Width(1).Grow(1).Background(p.BorderSubtle)
+			verb := meta.Done
+			if item.Pending {
+				verb = meta.Label
 			}
-		})
-		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-			head := ui.ButtonBase(c).Label(meta.Label+" "+toolTarget(item)).Expanded(open).FillWidth().Height(32).Gap(8).Padding(0, 6).Radius(6).Transition(fastMotion)
-			if head.Hovered() {
-				head.Background(p.Hover)
-			}
-			head.Children(func() {
-				label := meta.Label
-				if !item.Pending {
-					label = strings.TrimPrefix(meta.Done, "已")
+			switch {
+			case isShell:
+				ui.Text(c, toolTarget(item)).Grow(1).Basis(0).MinWidth(0).SingleLine().FontSize(p.font(fontBody)).TextColor(textColor)
+			case item.Name == "grep" || item.Name == "find":
+				target := model.String(item.Args["pattern"])
+				if target == "" {
+					target = toolTarget(item)
 				}
-				verbColor, verbWeight := p.Text, 550
-				if item.Name == "delegate" {
-					verbColor, verbWeight = p.SecondaryAccent, 600
+				if path := model.String(item.Args["path"]); path != "" {
+					target += tr(" 于 ") + path
 				}
-				ui.Text(c, label).NoWrap().Shrink(0).FontSize(p.font(fontSmall)).FontWeight(verbWeight).TextColor(verbColor)
-				target := toolTarget(item)
-				if item.Name == "grep" {
-					target = fmt.Sprintf("\"%s\"", model.String(item.Args["pattern"]))
-					if path := model.String(item.Args["path"]); path != "" {
-						target += tr(" 于 ") + path
-					}
-				}
-				ui.Text(c, target).Grow(1).Basis(0).MinWidth(0).SingleLine().Font(monoFont).FontSize(p.font(fontSmall)).TextColor(p.Text3)
-				switch {
-				case waiting:
-					badge(c, p, tr("等待批准"), p.Warning, p.WarningSoft)
-				case item.Interrupted:
-					badge(c, p, tr("已中断"), p.Warning, p.WarningSoft)
-				case item.Auto:
-					badge(c, p, tr("自动批准"), p.Text3, p.Hover)
-				}
-				d.toolMeta(c, p, item)
-			})
-			if head.Clicked() {
-				v.Open["tool-"+item.ID] = !open
-			}
-			if item.Name == "delegate" && (item.ChildSessionID != "" || model.String(item.Args["kind"]) != "") {
-				handoff := ui.Row(c).Margin(4, 0, 6, 6).Padding(9, 12, 9, 14).Gap(10).Radius(7).Background(p.Elevated).Border(1, p.Border)
-				handoff.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-					if r.H > 2 {
-						painter.Fill(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: 3, H: r.H - 2}, p.SecondaryAccent, 2)
-					}
-				})
-				handoff.Children(func() {
-					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(3).Children(func() {
-						ui.Row(c).Gap(6).Children(func() {
-							title := "MonoCode Handoff"
-							if kind := model.String(item.Args["kind"]); kind != "" {
-								title += " · " + kind
-							}
-							ui.Text(c, title).FontSize(p.font(fontSmall)).FontWeight(600).TextColor(p.Text).SingleLine().Shrink(1)
-							tagText := "SPLIT READY"
-							if item.Pending {
-								tagText = "RUNNING"
-							}
-							ui.Text(c, tagText).Font(monoFont).FontSize(p.font(fontMicro)).FontWeight(600).Padding(1, 5).Radius(4).
-								Background(p.SecondarySoft).TextColor(p.SecondaryAccent).NoWrap().Shrink(0)
+				ui.Text(c, verb+"："+target).Grow(1).Basis(0).MinWidth(0).SingleLine().FontSize(p.font(fontBody)).TextColor(textColor)
+			case isEdit:
+				ui.Text(c, verb+" "+toolTarget(item)).Shrink(1).MinWidth(0).SingleLine().FontSize(p.font(fontBody)).TextColor(textColor)
+				if !item.Pending && item.Success {
+					add, del := content.DiffStats(d.itemDiff(item))
+					if add+del > 0 {
+						ui.Row(c).Gap(5).Shrink(0).Children(func() {
+							ui.Text(c, fmt.Sprintf("+%d", add)).NoWrap().FontSize(p.font(fontSmall)).FontWeight(500).TextColor(p.Success)
+							ui.Text(c, fmt.Sprintf("-%d", del)).NoWrap().FontSize(p.font(fontSmall)).FontWeight(500).TextColor(p.Danger)
 						})
-						sub := toolTarget(item)
-						if item.ChildSessionID != "" {
-							sub = model.ChildSummary(item)
-						}
-						ui.Text(c, sub).SingleLine().Font(monoFont).FontSize(p.font(fontCaption)).TextColor(p.Text3)
-					})
-					if item.ChildSessionID != "" {
-						if button(c, p, tr("查看子会话"), "ArrowUpRight", false).Height(26).Radius(6).Padding(0, 9).FontSize(p.font(fontCaption)).Clicked() {
-							d.openChildSession(v, item.ChildSessionID)
-						}
 					}
-				})
-			} else if item.ChildSessionID != "" {
-				ui.Text(c, model.ChildSummary(item)).SingleLine().Margin(0, 0, 4, 6).FontSize(p.font(fontSmall)).TextColor(p.Text3)
+				}
+			default:
+				ui.Text(c, verb+" "+toolTarget(item)).Shrink(1).MinWidth(0).SingleLine().FontSize(p.font(fontBody)).TextColor(textColor)
+				if item.Name == "read" && !item.Pending && item.Success {
+					if n := countOutputLines(item.Output); n > 0 {
+						ui.Text(c, trf("%d 行", n)).NoWrap().Shrink(0).FontSize(p.font(fontCaption)).TextColor(p.Text4)
+					}
+				}
 			}
-			if item.Success && len(item.Attachments) > 0 {
-				ui.Column(c).Margin(2, 0, 8, 6).Children(func() { d.readImages(c, p, item.Attachments) })
+			switch {
+			case waiting:
+				badge(c, p, tr("等待批准"), p.Warning, p.WarningSoft)
+			case item.Interrupted:
+				badge(c, p, tr("已中断"), p.Warning, p.WarningSoft)
+			case !item.Success && !item.Pending:
+				ui.Text(c, tr("失败")).NoWrap().Shrink(0).FontSize(p.font(fontCaption)).TextColor(p.Danger)
 			}
-			if open {
-				ui.Column(c).Margin(0, 0, 8, 6).Gap(8).Transition(ui.ElementTransition{Duration: 220 * time.Millisecond, Ease: ui.CubicBezier(0.2, 0.8, 0.2, 1), Enter: &ui.Motion{Collapse: true}, Exit: &ui.Motion{Collapse: true}}).Children(func() {
-					d.toolDetail(c, p, v, item)
-				})
+			if open || head.Hovered() {
+				disclosure(c, p, open)
 			}
 		})
+		if head.Clicked() {
+			v.Open["tool-"+item.ID] = !open
+		}
+		if item.Name == "delegate" && (item.ChildSessionID != "" || model.String(item.Args["kind"]) != "") {
+			handoff := ui.Row(c).Margin(2, 0, 4, 0).Padding(9, 12, 9, 14).Gap(10).Radius(10).Background(p.Subtle).Border(1, p.Border)
+			handoff.Children(func() {
+				ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(3).Children(func() {
+					ui.Row(c).Gap(6).Children(func() {
+						title := "Pi Subagent"
+						if kind := model.String(item.Args["kind"]); kind != "" {
+							title += " · " + kind
+						}
+						ui.Text(c, title).FontSize(p.font(fontSmall)).FontWeight(600).TextColor(p.Text).SingleLine().Shrink(1)
+						tagText := "DONE"
+						if item.Pending {
+							tagText = "RUNNING"
+						}
+						ui.Text(c, tagText).Font(monoFont).FontSize(p.font(fontMicro)).FontWeight(600).Padding(1, 5).Radius(4).
+							Background(p.SecondarySoft).TextColor(p.SecondaryAccent).NoWrap().Shrink(0)
+					})
+					sub := toolTarget(item)
+					if item.ChildSessionID != "" {
+						sub = model.ChildSummary(item)
+					}
+					ui.Text(c, sub).SingleLine().Font(monoFont).FontSize(p.font(fontCaption)).TextColor(p.Text3)
+				})
+				if item.ChildSessionID != "" {
+					if button(c, p, tr("查看子会话"), "ArrowUpRight", false).Height(26).Radius(6).Padding(0, 9).FontSize(p.font(fontCaption)).Clicked() {
+						d.openChildSession(v, item.ChildSessionID)
+					}
+				}
+			})
+		} else if item.ChildSessionID != "" {
+			ui.Text(c, model.ChildSummary(item)).SingleLine().Margin(0, 0, 2, 24).FontSize(p.font(fontSmall)).TextColor(p.Text3)
+		}
+		if item.Success && len(item.Attachments) > 0 {
+			ui.Column(c).Margin(2, 0, 4, 0).Children(func() { d.readImages(c, p, item.Attachments) })
+		}
+		if open {
+			ui.Column(c).FillWidth().Margin(0, 0, 4, 0).Gap(8).Transition(ui.ElementTransition{Duration: 220 * time.Millisecond, Ease: ui.CubicBezier(0.2, 0.8, 0.2, 1), Enter: &ui.Motion{Collapse: true}, Exit: &ui.Motion{Collapse: true}}).Children(func() {
+				d.toolDetail(c, p, v, item)
+			})
+		}
 	})
 }
 
@@ -692,7 +710,7 @@ func (d *desktop) toolDetail(c *ui.Context, p palette, v *conversation, item *mo
 	}
 	switch item.Name {
 	case "bash", "powershell":
-		d.terminal(c, p, model.String(item.Args["command"]), item.Output)
+		d.terminal(c, p, model.String(item.Args["command"]), item.Output, terminalStatus(item))
 	case "edit", "write":
 		if item.Success || item.Pending {
 			d.diffViewWithHeader(c, p, d.itemDiff(item), model.String(item.Args["path"]), item.ID, 40)
@@ -732,29 +750,57 @@ func (d *desktop) toolDetail(c *ui.Context, p palette, v *conversation, item *mo
 	}
 }
 
-func (d *desktop) terminal(c *ui.Context, p palette, command, output string) {
-	box := ui.Column(c).Radius(10).Background(p.Terminal).Border(1, p.CodeBorder)
-	if output == "" {
-		box.Padding(8, 12)
-	} else {
-		box.Padding(10, 14).Gap(6)
+func terminalStatus(item *model.FeedItem) string {
+	switch {
+	case item.Pending:
+		return "running"
+	case item.Interrupted:
+		return "interrupted"
+	case !item.Success:
+		return "failed"
+	default:
+		return "success"
 	}
+}
+
+func (d *desktop) terminal(c *ui.Context, p palette, command, output, status string) {
+	box := ui.Column(c).FillWidth().Radius(12).Background(p.Terminal).Border(1, p.CodeBorder).Padding(10, 14, 10, 14).Gap(8)
 	box.Children(func() {
+		ui.Text(c, "Shell").FontSize(p.font(fontSmall)).TextColor(p.Text3)
 		if command != "" {
-			cmd := ui.RichText(c, ui.Span{Text: "$ ", Color: p.TerminalDim}, ui.Span{Text: command, Color: p.TerminalText}).Font(monoFont).FontSize(p.font(fontSmall)).Selectable()
-			if output == "" {
-				cmd.LineHeight(1.35)
-			}
+			ui.RichText(c, ui.Span{Text: "$ ", Color: p.Text3}, ui.Span{Text: command, Color: p.TerminalText}).
+				Font(monoFont).FontSize(p.font(fontSmall)).LineHeight(1.55).Selectable()
 		}
 		if output != "" {
-			text := output
-			ui.TextAreaBase(c, &text).ReadOnly(true).Label(tr("命令输出")).Height(min(280, float32(strings.Count(output, "\n")+1)*19+8)).Font(monoFont).FontSize(p.font(fontSmall)).TextColor(p.TerminalDim).LineHeight(1.6)
+			text := strings.TrimRight(output, "\n")
+			lines := strings.Count(text, "\n") + 1
+			ui.TextAreaBase(c, &text).ReadOnly(true).Label(tr("命令输出")).
+				Height(min(220, float32(lines)*19+4)).
+				Font(monoFont).FontSize(p.font(fontSmall)).TextColor(p.TerminalDim).LineHeight(1.55)
+		}
+		if status != "" && status != "preview" {
+			ui.Row(c).FillWidth().Justify(ui.End).Gap(4).Margin(2, 0, 0, 0).Children(func() {
+				switch status {
+				case "running":
+					ring(c, 11, p.Text3)
+					ui.Text(c, tr("运行中")).NoWrap().FontSize(p.font(fontSmall)).TextColor(p.Text3)
+				case "interrupted":
+					icon(c, "CircleSlash", 12, p.Warning)
+					ui.Text(c, tr("已中断")).NoWrap().FontSize(p.font(fontSmall)).TextColor(p.Warning)
+				case "failed":
+					icon(c, "X", 12, p.Danger)
+					ui.Text(c, tr("失败")).NoWrap().FontSize(p.font(fontSmall)).TextColor(p.Danger)
+				default:
+					icon(c, "Check", 12, p.Text3)
+					ui.Text(c, tr("成功")).NoWrap().FontSize(p.font(fontSmall)).TextColor(p.Text3)
+				}
+			})
 		}
 	})
 }
 func logText(c *ui.Context, p palette, source string, maxHeight float32) {
 	text := source
-	ui.Column(c).Radius(10).Background(p.Code).Border(1, p.CodeBorder).Padding(8, 12).Children(func() {
+	ui.Column(c).FillWidth().Radius(12).Background(p.Code).Border(1, p.CodeBorder).Padding(10, 14).Children(func() {
 		ui.TextAreaBase(c, &text).ReadOnly(true).Label(tr("工具输出")).Height(min(maxHeight, float32(strings.Count(source, "\n")+1)*18+8)).Font(monoFont).FontSize(p.font(fontSmall)).TextColor(p.Text2).LineHeight(1.6)
 	})
 }
@@ -792,18 +838,17 @@ func (d *desktop) approval(c *ui.Context, p palette, item *model.FeedItem) {
 	} else {
 		card.Shadow(0, 10, 28, -8, ui.RGBA(20, 20, 19, 0.14))
 	}
-	addSpecularTop(card, p, 10)
-	question, iconName := tr("允许 Pi 编辑这个文件吗？"), "PencilLine"
+	question, iconName := tr("允许 Pi 编辑这个文件吗？"), "Pencil"
 	switch item.Name {
 	case "bash", "powershell":
-		question, iconName = tr("允许 Pi 运行这条命令吗？"), "Terminal"
+		question, iconName = tr("允许 Pi 运行这条命令吗？"), "SquareTerminal"
 	case "write":
-		question, iconName = tr("允许 Pi 写入这个文件吗？"), "FilePlus2"
+		question, iconName = tr("允许 Pi 写入这个文件吗？"), "Pencil"
 	case "workspace_trust":
 		question, iconName = tr("信任此工作区的插件并启动其 MCP 服务吗？"), "ShieldCheck"
 	case "edit":
 	default:
-		question, iconName = trf("允许 Pi 使用 %s 吗？", item.Name), "Wrench"
+		question, iconName = trf("允许 Pi 使用 %s 吗？", item.Name), "Hammer"
 	}
 	card.Children(func() {
 		ui.Row(c).Padding(12, 16).Gap(12).Gradient(p.WarningSoft, ui.Transparent, 90).BorderWidth(0, 0, 1, 0).BorderColor(p.BorderSubtle).Children(func() {
@@ -825,7 +870,7 @@ func (d *desktop) approval(c *ui.Context, p palette, item *model.FeedItem) {
 		})
 		ui.Column(c).Padding(12, 16, 0, 16).Children(func() {
 			if item.Name == "bash" || item.Name == "powershell" {
-				d.terminal(c, p, model.String(item.Args["command"]), "")
+				d.terminal(c, p, model.String(item.Args["command"]), "", "preview")
 			} else if item.Name == "edit" {
 				d.diffViewWithHeader(c, p, d.itemDiff(item), model.String(item.Args["path"]), item.ID, 40)
 			} else {
@@ -918,7 +963,7 @@ func (d *desktop) diffViewWithHeader(c *ui.Context, p palette, lines []content.D
 		count = min(limit, count)
 	}
 	previewRow := id == "preview-row"
-	frame := ui.Column(c).Clip().Radius(10).Border(1, p.CodeBorder).Background(p.Code).Font(monoFont).FontSize(p.font(fontSmall))
+	frame := ui.Column(c).FillWidth().Clip().Radius(12).Border(1, p.CodeBorder).Background(p.Code).Font(monoFont).FontSize(p.font(fontSmall))
 	if previewRow {
 		// The preview lists the lines one by one; each is a bare row.
 		frame.Radius(0).Border(0, ui.Transparent).Padding(0).Background(ui.Transparent)

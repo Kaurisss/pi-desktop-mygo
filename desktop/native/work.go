@@ -4,14 +4,11 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"pi.desktop/internal/content"
 	"pi.desktop/internal/model"
 )
-
-var workTabs = []struct{ Label, Icon string }{{"改动", "FileDiff"}, {"文件", "Files"}, {"终端", "Terminal"}, {"任务", "ListTodo"}}
 
 func statusLetter(status string) string {
 	if status == "??" {
@@ -27,154 +24,167 @@ func statusLetter(status string) string {
 
 func (d *desktop) workPanel(c *ui.Context, p palette) {
 	v := d.current()
-	ui.Row(c).MinHeight(46).Padding(8, 8, 6, 8).Gap(4).Shrink(0).BorderWidth(0, 0, 1, 0).BorderColor(p.BorderSubtle).Children(func() {
-		d.workTabs(c, p)
-		ui.Spacer(c)
-		refresh := iconButton(c, p, "RefreshCw", tr("刷新工作区")).Shrink(0)
-		if refresh.Clicked() {
-			d.refresh(v, true)
-		}
-		collapse := iconButton(c, p, "PanelRightClose", tr("收拢右侧面板")).Shrink(0)
-		if collapse.Clicked() {
-			d.preferences.RightCollapsed = true
-			d.persist()
-		}
-	})
+	activeTab := d.ensureWorkTabs()
+	d.workTabBar(c, p)
 	if d.preview != nil {
 		d.previewView(c, p)
 		return
 	}
-	switch d.tab {
-	case 0:
-		a, r, staged := 0, 0, 0
-		for _, change := range v.Changes {
-			a += change.Additions
-			r += change.Deletions
-			if len(change.Status) > 0 && change.Status[0] != ' ' && change.Status[0] != '?' {
-				staged++
-			}
-		}
-		gitCard := ui.Column(c).Shrink(0).Margin(10, 10, 4, 10).Padding(10, 12).Gap(8).Radius(10).Background(p.Elevated).Border(1, p.Border)
-		addSpecularTop(gitCard, p, 10)
-		gitCard.Children(func() {
-			ui.Row(c).Gap(6).Children(func() {
-				icon(c, "GitBranch", 12, p.Accent)
-				branchLabel := v.State.Branch
-				if branchLabel == "" {
-					branchLabel = tr("本地工作区")
-				}
-				ui.Text(c, branchLabel).Font(monoFont).FontSize(p.font(fontSmall)).FontWeight(600).TextColor(p.Text).SingleLine().Shrink(1).MinWidth(0)
-				ui.Spacer(c)
-				if staged > 0 {
-					badge(c, p, trf("%d 个已暂存", staged), p.Success, p.SuccessSoft).Font(monoFont)
-				} else {
-					badge(c, p, tr("未暂存"), p.Text3, p.Subtle).Font(monoFont)
-				}
-			})
-			ui.Row(c).Gap(6).Children(func() {
-				ui.Text(c, trf("%d 个变更文件", len(v.Changes))).Font(monoFont).FontSize(p.font(fontCaption)).TextColor(p.Text3)
-				ui.Spacer(c)
-				d.diffStat(c, p, a, r)
-			})
-			ui.Row(c).Gap(6).Children(func() {
-				if button(c, p, tr("刷新改动"), "RefreshCw", false).Grow(1).Basis(0).Height(28).Radius(6).FontSize(p.font(fontCaption)).Justify(ui.Center).Clicked() {
-					d.refresh(v, true)
-				}
-				if button(c, p, tr("全部暂存"), "Plus", true).Grow(1).Basis(0).Height(28).Radius(6).FontSize(p.font(fontCaption)).Justify(ui.Center).Disabled(len(v.Changes) == 0).Clicked() {
-					d.stage("", true, false)
-				}
-			})
-		})
-		ui.Row(c).Shrink(0).Padding(8, 12, 4, 14).Gap(8).Children(func() {
-			ui.Text(c, tr("未提交的改动")).Grow(1).FontSize(p.font(fontCaption)).FontWeight(600).TextColor(p.Text3)
-			if len(v.Changes) > 0 {
-				ui.Text(c, fmtInt(len(v.Changes))).Font(monoFont).FontSize(p.font(fontMicro)).TextColor(p.Text3)
-			}
-		})
-		ui.List(c, nil, len(v.Changes), func(i int) {
-			change := v.Changes[i]
-			letter := statusLetter(change.Status)
-			row := ui.ButtonBase(c).Label(basename(change.Path)+" "+dirname(change.Path)+" "+letter).FillWidth().Height(42).Padding(4, 10).Gap(9).Radius(7).Cursor(ui.CursorDefault).Transition(fastMotion)
-			if row.Hovered() {
-				row.Background(p.Hover)
-			}
-			row.Children(func() {
-				color, bg := p.Warning, p.WarningSoft
-				switch letter {
-				case "U", "A":
-					color, bg = p.Success, p.SuccessSoft
-				case "D":
-					color, bg = p.Danger, p.DangerSoft
-				}
-				ui.Box(c).Size(20, 20).Shrink(0).Radius(5).Background(bg).Center().Children(func() {
-					ui.Text(c, letter).Font(monoFont).FontSize(p.font(fontMicro)).FontWeight(700).TextColor(color)
-				})
-				ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(1).Children(func() {
-					ui.Text(c, basename(change.Path)).SingleLine().FontSize(p.font(fontSmall)).FontWeight(550).TextColor(p.Text)
-					ui.Text(c, dirname(change.Path)).SingleLine().Font(monoFont).FontSize(p.font(fontMicro)).TextColor(p.Text4)
-				})
-				d.diffStat(c, p, change.Additions, change.Deletions)
-			})
-			if row.Clicked() {
-				d.openPreview("diff", change.Path, change.Status)
-			}
-		}).Grow(1).Basis(0).MinHeight(0).Padding(0, 8, 8, 8).Children(func() {
-			if len(v.Changes) == 0 {
-				empty(c, p, tr("工作区没有未提交的改动。"))
-			}
-		})
-	case 1:
-		ui.Row(c).Height(32).Shrink(0).Margin(8, 10, 6, 10).Padding(0, 10).Gap(7).Radius(7).Background(p.Subtle).Border(1, p.BorderSubtle).Children(func() {
-			icon(c, "Search", 13, p.Text3)
-			ui.TextInputBase(c, &d.fileQuery).Label(tr("搜索文件")).Placeholder(tr("搜索文件")).Grow(1).FontSize(p.font(fontSmall))
-		})
-		d.fileTree(c, p)
-	case 2:
-		var items []*model.FeedItem
-		for _, item := range v.Items {
-			if item.Kind == "tool" && (item.Name == "bash" || item.Name == "powershell") {
-				items = append(items, item)
-			}
-		}
-		ui.List(c, nil, len(items), func(i int) {
-			item := items[i]
-			d.terminal(c, p, model.String(item.Args["command"]), item.Output)
-		}).Grow(1).Basis(0).MinHeight(0).Padding(8, 12, 12, 12).Gap(10).Children(func() {
-			if len(items) == 0 {
-				empty(c, p, tr("Agent 运行的终端命令会显示在这里。"))
-			}
-		})
-	case 3:
-		ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).Padding(8, 12, 12, 12).Gap(8).Children(func() {
-			done := 0
-			for _, task := range v.Tasks {
-				if task.Status == "done" {
-					done++
-				}
-			}
-			ui.Row(c).Padding(2, 6).Children(func() {
-				muted(c, p, tr("任务进度")).Grow(1).FontSize(p.font(fontCaption))
-				ui.Text(c, fmt.Sprintf("%d / %d", done, len(v.Tasks))).Font(monoFont).FontSize(p.font(fontCaption)).TextColor(p.Text3)
-			})
-			if len(v.Tasks) > 0 {
-				ui.Row(c).Height(6).Margin(2, 6, 8, 6).Radius(99).Clip().Background(p.Active).Children(func() {
-					ui.Box(c).WidthPercent(100 * float32(done) / float32(len(v.Tasks))).FillHeight().Radius(99).Background(p.Accent).Transition(panelMotion)
-				})
-			}
-			if len(v.Tasks) > 0 {
-				group(c, p, func() {
-					for _, task := range v.Tasks {
-						d.taskRow(c, p, task)
-					}
-				})
-			}
-			if len(v.Tasks) == 0 {
-				empty(c, p, tr("任务开始后，这里会显示执行步骤。"))
-			}
-			d.sessionUsage(c, p)
-		})
+	switch activeTab.Kind {
+	case "newtab":
+		d.workNewTabView(c, p, activeTab)
+	case "chat":
+		d.workSideChatView(c, p, activeTab)
+	case "browser":
+		d.workBrowserView(c, p, activeTab)
+	case "changes":
+		d.workChangesBody(c, p, v)
+		d.telemetryBento(c, p)
+	case "files":
+		d.workFilesBody(c, p)
+	case "terminal":
+		d.workTerminalBody(c, p, v)
+	case "tasks":
+		d.workTasksBody(c, p, v)
+		d.telemetryBento(c, p)
+	default:
+		d.workNewTabView(c, p, activeTab)
 	}
-	d.telemetryBento(c, p)
+}
+
+func (d *desktop) workChangesBody(c *ui.Context, p palette, v *conversation) {
+	a, r, staged := 0, 0, 0
+	for _, change := range v.Changes {
+		a += change.Additions
+		r += change.Deletions
+		if len(change.Status) > 0 && change.Status[0] != ' ' && change.Status[0] != '?' {
+			staged++
+		}
+	}
+	gitCard := ui.Column(c).Shrink(0).Margin(10, 10, 4, 10).Padding(10, 12).Gap(8).Radius(10).Background(p.Elevated).Border(1, p.Border)
+	gitCard.Children(func() {
+		ui.Row(c).Gap(6).Children(func() {
+			icon(c, "GitBranch", 12, p.Accent)
+			branchLabel := v.State.Branch
+			if branchLabel == "" {
+				branchLabel = tr("本地工作区")
+			}
+			ui.Text(c, branchLabel).Font(monoFont).FontSize(p.font(fontSmall)).FontWeight(600).TextColor(p.Text).SingleLine().Shrink(1).MinWidth(0)
+			ui.Spacer(c)
+			if staged > 0 {
+				badge(c, p, trf("%d 个已暂存", staged), p.Success, p.SuccessSoft).Font(monoFont)
+			} else {
+				badge(c, p, tr("未暂存"), p.Text3, p.Subtle).Font(monoFont)
+			}
+		})
+		ui.Row(c).Gap(6).Children(func() {
+			ui.Text(c, trf("%d 个变更文件", len(v.Changes))).Font(monoFont).FontSize(p.font(fontCaption)).TextColor(p.Text3)
+			ui.Spacer(c)
+			d.diffStat(c, p, a, r)
+		})
+		ui.Row(c).Gap(6).Children(func() {
+			if button(c, p, tr("刷新改动"), "RefreshCw", false).Grow(1).Basis(0).Height(28).Radius(6).FontSize(p.font(fontCaption)).Justify(ui.Center).Clicked() {
+				d.refresh(v, true)
+			}
+			if button(c, p, tr("全部暂存"), "Plus", true).Grow(1).Basis(0).Height(28).Radius(6).FontSize(p.font(fontCaption)).Justify(ui.Center).Disabled(len(v.Changes) == 0).Clicked() {
+				d.stage("", true, false)
+			}
+		})
+	})
+	ui.Row(c).Shrink(0).Padding(8, 12, 4, 14).Gap(8).Children(func() {
+		ui.Text(c, tr("未提交的改动")).Grow(1).FontSize(p.font(fontCaption)).FontWeight(600).TextColor(p.Text3)
+		if len(v.Changes) > 0 {
+			ui.Text(c, fmtInt(len(v.Changes))).Font(monoFont).FontSize(p.font(fontMicro)).TextColor(p.Text3)
+		}
+	})
+	ui.List(c, nil, len(v.Changes), func(i int) {
+		change := v.Changes[i]
+		letter := statusLetter(change.Status)
+		row := ui.ButtonBase(c).Label(basename(change.Path)+" "+dirname(change.Path)+" "+letter).FillWidth().Height(42).Padding(4, 10).Gap(9).Radius(7).Cursor(ui.CursorDefault).Transition(fastMotion)
+		if row.Hovered() {
+			row.Background(p.Hover)
+		}
+		row.Children(func() {
+			color, bg := p.Warning, p.WarningSoft
+			switch letter {
+			case "U", "A":
+				color, bg = p.Success, p.SuccessSoft
+			case "D":
+				color, bg = p.Danger, p.DangerSoft
+			}
+			ui.Box(c).Size(20, 20).Shrink(0).Radius(5).Background(bg).Center().Children(func() {
+				ui.Text(c, letter).Font(monoFont).FontSize(p.font(fontMicro)).FontWeight(700).TextColor(color)
+			})
+			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(1).Children(func() {
+				ui.Text(c, basename(change.Path)).SingleLine().FontSize(p.font(fontSmall)).FontWeight(550).TextColor(p.Text)
+				ui.Text(c, dirname(change.Path)).SingleLine().Font(monoFont).FontSize(p.font(fontMicro)).TextColor(p.Text4)
+			})
+			d.diffStat(c, p, change.Additions, change.Deletions)
+		})
+		if row.Clicked() {
+			d.openPreview("diff", change.Path, change.Status)
+		}
+	}).Grow(1).Basis(0).MinHeight(0).Padding(0, 8, 8, 8).Children(func() {
+		if len(v.Changes) == 0 {
+			empty(c, p, tr("工作区没有未提交的改动。"))
+		}
+	})
+}
+
+func (d *desktop) workFilesBody(c *ui.Context, p palette) {
+	ui.Row(c).Height(32).Shrink(0).Margin(8, 10, 6, 10).Padding(0, 10).Gap(7).Radius(7).Background(p.Subtle).Border(1, p.BorderSubtle).Children(func() {
+		icon(c, "Search", 13, p.Text3)
+		ui.TextInputBase(c, &d.fileQuery).Label(tr("搜索文件")).Placeholder(tr("搜索文件")).Grow(1).FontSize(p.font(fontSmall))
+	})
+	d.fileTree(c, p)
+}
+
+func (d *desktop) workTerminalBody(c *ui.Context, p palette, v *conversation) {
+	var items []*model.FeedItem
+	for _, item := range v.Items {
+		if item.Kind == "tool" && (item.Name == "bash" || item.Name == "powershell") {
+			items = append(items, item)
+		}
+	}
+	ui.List(c, nil, len(items), func(i int) {
+		item := items[i]
+		d.terminal(c, p, model.String(item.Args["command"]), item.Output, terminalStatus(item))
+	}).Grow(1).Basis(0).MinHeight(0).Padding(8, 12, 12, 12).Gap(10).Children(func() {
+		if len(items) == 0 {
+			empty(c, p, tr("Agent 运行的终端命令会显示在这里。"))
+		}
+	})
+}
+
+func (d *desktop) workTasksBody(c *ui.Context, p palette, v *conversation) {
+	ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).Padding(8, 12, 12, 12).Gap(8).Children(func() {
+		done := 0
+		for _, task := range v.Tasks {
+			if task.Status == "done" {
+				done++
+			}
+		}
+		ui.Row(c).Padding(2, 6).Children(func() {
+			muted(c, p, tr("任务进度")).Grow(1).FontSize(p.font(fontCaption))
+			ui.Text(c, fmt.Sprintf("%d / %d", done, len(v.Tasks))).Font(monoFont).FontSize(p.font(fontCaption)).TextColor(p.Text3)
+		})
+		if len(v.Tasks) > 0 {
+			ui.Row(c).Height(6).Margin(2, 6, 8, 6).Radius(99).Clip().Background(p.Active).Children(func() {
+				ui.Box(c).WidthPercent(100 * float32(done) / float32(len(v.Tasks))).FillHeight().Radius(99).Background(p.Accent).Transition(panelMotion)
+			})
+		}
+		if len(v.Tasks) > 0 {
+			group(c, p, func() {
+				for _, task := range v.Tasks {
+					d.taskRow(c, p, task)
+				}
+			})
+		}
+		if len(v.Tasks) == 0 {
+			empty(c, p, tr("任务开始后，这里会显示执行步骤。"))
+		}
+		d.sessionUsage(c, p)
+	})
 }
 
 func (d *desktop) telemetryBento(c *ui.Context, p palette) {
@@ -267,85 +277,6 @@ func (d *desktop) telemetryBento(c *ui.Context, p palette) {
 				}
 			})
 		})
-	})
-}
-
-// workTabs is a segmented control of the work panel's pages, with a
-// raised thumb that springs to the chosen one and counts beside them.
-func (d *desktop) workTabs(c *ui.Context, p palette) {
-	v := d.current()
-	track := ui.Row(c).Shrink(1).MinWidth(0).Wrap().Gap(1).Padding(2).Radius(7).Background(p.Subtle).Border(1, p.BorderSubtle).Role(ui.RoleTabList).Label(tr("工作区"))
-	state := ui.Local(track, "tabs", func() []ui.Rect {
-		return make([]ui.Rect, len(workTabs))
-	})
-	if d.tab >= 0 && d.tab < len(*state) && (*state)[d.tab].W == 0 {
-		c.After(16 * time.Millisecond)
-	}
-	if d.tab >= 0 && d.tab < len(*state) && (*state)[d.tab].W > 0 {
-		selected := (*state)[d.tab]
-		spring := ui.Animation{Spring: ui.SpringOptions{Duration: 340 * time.Millisecond, Bounce: 0.14}}
-		x, y := track.AnimateTo("x", selected.X, spring), track.AnimateTo("y", selected.Y, spring)
-		w, h := track.AnimateTo("w", selected.W, spring), track.AnimateTo("h", selected.H, spring)
-		track.Draw(func(painter *ui.Painter, r ui.Rect) {
-			thumb := ui.Rect{X: r.X + x, Y: r.Y + y, W: w, H: h}
-			painter.Shadow(thumb, 5, 0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.12))
-			painter.Fill(thumb, p.Thumb, 5)
-		})
-	}
-	track.Children(func() {
-		origin := track.Bounds()
-		termCount := 0
-		for _, item := range v.Items {
-			if item.Kind == "tool" && (item.Name == "bash" || item.Name == "powershell") {
-				termCount++
-			}
-		}
-		for i, tab := range workTabs {
-			count := ""
-			if i == 0 && len(v.Changes) > 0 {
-				count = fmtInt(len(v.Changes))
-			} else if i == 2 && termCount > 0 {
-				count = fmtInt(termCount)
-			} else if i == 3 && len(v.Tasks) > 0 {
-				done := 0
-				for _, task := range v.Tasks {
-					if task.Status == "done" {
-						done++
-					}
-				}
-				count = fmt.Sprintf("%d/%d", done, len(v.Tasks))
-			}
-			current := i == d.tab
-			b := ui.ButtonBase(c).Label(tr(tab.Label)).Role(ui.RoleTab).Height(26).Padding(0, 6).Gap(4).Shrink(0).Radius(5).
-				FontSize(p.font(fontCaption)).TextColor(p.Text3).Cursor(ui.CursorDefault)
-			if current {
-				b.TextColor(p.Text).FontWeight(550)
-				if (*state)[i].W == 0 {
-					b.Background(p.Thumb)
-				}
-			} else if b.Hovered() {
-				b.TextColor(p.Text2)
-			}
-			b.Children(func() {
-				color := p.Text3
-				if current {
-					color = p.Text
-				}
-				icon(c, tab.Icon, 13, color)
-				ui.Text(c, tr(tab.Label)).NoWrap()
-				if count != "" {
-					ui.Text(c, count).Font(monoFont).FontSize(p.font(fontMicro)).TextColor(p.Text3)
-				}
-			})
-			if r := b.Bounds(); r.W > 0 {
-				(*state)[i] = ui.Rect{X: r.X - origin.X, Y: r.Y - origin.Y, W: r.W, H: r.H}
-			}
-			if b.Clicked() {
-				d.tab = i
-				d.preview = nil
-				d.fileQuery = ""
-			}
-		}
 	})
 }
 

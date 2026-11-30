@@ -269,10 +269,14 @@ func (d *desktop) activate(key string) {
 	}
 	d.navigationVersion++
 	d.active = key
-	d.views[key].Unread = false
+	v := d.views[key]
+	v.Unread = false
+	d.tab = v.WorkTabIndex
+	d.lastLegacyTab = d.tab
 	d.preview = nil
 	d.fileQuery = ""
 	d.completion = nil
+	d.completionKey = ""
 	d.focusPrompt = true
 }
 
@@ -481,6 +485,7 @@ func (d *desktop) sessionAction(method, id string, params map[string]any) {
 					if d.active == key {
 						activeDeleted = true
 					}
+					d.disposeConversationWorkTabs(view)
 					delete(d.views, key)
 				}
 			}

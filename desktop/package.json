@@ -6,6 +6,7 @@
     "sidecar:build": "npm --prefix pi-sidecar run build",
     "test": "cd native && go vet ./... && go test ./...",
     "dev": "pwsh -NoProfile -File native/dev.ps1",
+    "storybook": "cd native && go run . --storybook",
     "build": "pwsh -NoProfile -File native/build.ps1",
     "start": "pwsh -NoProfile -File native/dev.ps1"
   }

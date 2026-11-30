@@ -59,10 +59,24 @@ func (d *desktop) view(c *ui.Context) {
 						d.header(c, p)
 						d.conversationBody(c, p)
 					}
+					if d.preferences.RightCollapsed {
+						// Single shared anchor across welcome, conversation, and loading views so
+						// "展开工作区" never shifts position and aligns identically with workTabBar.
+						ui.Row(c).Absolute().Top(0).Left(0).Right(0).Height(46).BorderWidth(0, 0, 1, 0).BorderColor(ui.Transparent).Padding(0, 10).Justify(ui.End).AlignItems(ui.Center).PassThrough().Children(func() {
+							if iconButton(c, p, "PanelRightOpen", tr("展开工作区")).Size(30, 30).Clicked() {
+								d.preferences.RightCollapsed = false
+								d.persist()
+							}
+						})
+					}
 				})
 				if !d.preferences.RightCollapsed {
 					d.innerSplitter(c, p, &d.preferences.WorkWidth, 280, 680)
-					ui.Column(c.Key("work")).Width(d.preferences.WorkWidth).FillHeight().Clip().Background(p.Main).Children(func() {
+					workW := d.preferences.WorkWidth
+					if d.workMaximized {
+						workW = max(workW, 640)
+					}
+					ui.Column(c.Key("work")).Width(workW).FillHeight().Clip().Background(p.Main).Children(func() {
 						d.workPanel(c, p)
 					})
 				}
@@ -136,15 +150,14 @@ func (d *desktop) header(c *ui.Context, p palette) {
 				ui.Text(c, tr("提交与改动")).NoWrap().FontSize(p.font(fontCaption)).FontWeight(550).TextColor(p.Text2)
 			})
 			if chg.Clicked() {
-				d.tab = 0
-				d.preview = nil
+				d.openWorkKind("changes")
 				d.preferences.RightCollapsed = false
 				d.persist()
 			}
 		}
-		if d.preferences.RightCollapsed && iconButton(c, p, "PanelRightOpen", tr("展开工作区")).Size(30, 30).Clicked() {
-			d.preferences.RightCollapsed = false
-			d.persist()
+		if d.preferences.RightCollapsed {
+			// Reserve space for the shared top-right "展开工作区" toggle overlaid on main.
+			ui.Box(c).Width(30).Shrink(0)
 		}
 	})
 }
@@ -1040,14 +1053,6 @@ func (d *desktop) welcome(c *ui.Context, p palette) {
 	v := d.current()
 	_, height := c.Size()
 	ui.Box(c).Fill().Children(func() {
-		if d.preferences.RightCollapsed {
-			ui.Row(c).Absolute().Top(10).Right(10).Children(func() {
-				if iconButton(c, p, "PanelRightOpen", tr("展开工作区")).Size(30, 30).Clicked() {
-					d.preferences.RightCollapsed = false
-					d.persist()
-				}
-			})
-		}
 		ui.Scroll(c).Fill().Children(func() {
 			ui.Column(c).FillWidth().MinHeight(height - 64).Center().Children(func() {
 				ui.Column(c).FillWidth().MaxWidth(720).Padding(32, 32, 48, 32).Margin(0, ui.Auto).Children(func() {
@@ -1223,11 +1228,15 @@ func (d *desktop) shortcuts(c *ui.Context) {
 	}
 	for i, key := range []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4} {
 		if c.Shortcut(ui.Cmd, key) {
-			d.tab = i
-			d.preview = nil
+			d.openWorkKind(legacyTabKind(i))
 			d.preferences.RightCollapsed = false
 			d.persist()
 		}
+	}
+	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyM) {
+		d.openWorkKind("chat")
+		d.preferences.RightCollapsed = false
+		d.persist()
 	}
 	offset := 0
 	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyBracketLeft) {
@@ -1268,8 +1277,12 @@ func (d *desktop) toastView(c *ui.Context, p palette) {
 	ui.Overlay(c, func() {
 		ui.Column(c).Absolute().Right(18).Bottom(18).Width(320).Gap(8).Children(func() {
 			for _, entry := range d.toasts {
-				toastCard := ui.Column(c.Key(entry.ID)).Padding(12, 14).Border(1, p.Border).Shadow(0, 14, 36, -8, ui.RGBA(0, 0, 0, 0.25)).Transition(enterMotion)
-				glassy(toastCard, 10, p.Elevated.Alpha(0.78)).Children(func() {
+				shadowAlpha := float32(0.14)
+				if p.Dark {
+					shadowAlpha = 0.42
+				}
+				toastCard := ui.Column(c.Key(entry.ID)).Padding(12, 14).Radius(11).Clip().Background(p.Elevated).Border(1, p.Border).Shadow(0, 12, 32, -6, ui.RGBA(0, 0, 0, shadowAlpha)).Transition(enterMotion)
+				toastCard.Children(func() {
 					ui.Row(c).Gap(8).Children(func() {
 						icon(c, "CircleCheck", 15, p.Success)
 						ui.Text(c, tr(entry.Title)).FontSize(p.font(fontBody)).FontWeight(600).Grow(1)

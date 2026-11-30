@@ -42,6 +42,8 @@ func projectRoot() string {
 func main() {
 	started := time.Now()
 	fixture := flag.Bool("fixture", false, "run the isolated UI regression fixture")
+	storybook := flag.Bool("storybook", false, "run the interactive native UI component Storybook")
+	story := flag.String("story", "overview", "initial story ID when running with --storybook")
 	newWindowFlag := flag.Bool("new-window", false, "open a new independent window")
 	benchmark := flag.String("benchmark", "", "measure isolated native controller-to-view updates")
 	animationBenchmark := flag.String("animation-benchmark", "", "measure isolated native animation frame cadence")
@@ -50,7 +52,7 @@ func main() {
 	fixturePage := flag.String("fixture-page", "home", "fixture state: home, conversation, approval, settings, files, diff")
 	theme := flag.String("theme", "", "override appearance for regression checks")
 	flag.Parse()
-	if *benchmark != "" || *animationBenchmark != "" {
+	if *benchmark != "" || *animationBenchmark != "" || *storybook {
 		*fixture = true
 	}
 	mygo.App.SetName("Pi Desktop")
@@ -62,7 +64,7 @@ func main() {
 		}
 		mygo.App.SetPath(mygo.PathUserData, dir)
 	}
-	if !*newWindowFlag && !mygo.App.RequestSingleInstanceLock() {
+	if !*newWindowFlag && !*storybook && !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
 	if !*fixture {
@@ -208,7 +210,12 @@ func main() {
 			if isPrimary {
 				mygo.Theme.SetSource(themeSourceFor(d.preferences.Theme))
 			}
-			if *fixture {
+			if *storybook {
+				initStorybook(d, *story)
+				if *theme != "" {
+					d.preferences.Theme = *theme
+				}
+			} else if *fixture {
 				loadFixture(d, *fixturePage)
 			} else {
 				d.files = files
@@ -225,17 +232,25 @@ func main() {
 				background = "#191d20"
 			}
 			stateKey := ""
-			if isPrimary {
+			if isPrimary && !*storybook {
 				stateKey = "main"
 			}
+			winTitle := "Pi Desktop"
+			if *storybook {
+				winTitle = "Pi Desktop — Storybook"
+			}
 			d.window = mygo.NewWindow(mygo.WindowOptions{
-				Title: "Pi Desktop", Width: 1500, Height: 940, MinWidth: 960, MinHeight: 640,
+				Title: winTitle, Width: 1500, Height: 940, MinWidth: 960, MinHeight: 640,
 				StateKey: stateKey, TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: 40,
 				AutoHideMenuBar: true, Content: ui.View(func(c *ui.Context) {
 					if *animationBenchmark != "" {
 						d.frameStarted = preciseMilliseconds()
 					}
-					d.view(c)
+					if *storybook {
+						d.storybookView(c)
+					} else {
+						d.view(c)
+					}
 					if d.frameObserved != nil {
 						d.frameObserved()
 					}
@@ -253,6 +268,9 @@ func main() {
 				}
 			})
 			d.window.OnClosed(func() {
+				for _, v := range d.views {
+					d.disposeConversationWorkTabs(v)
+				}
 				d.closed.Store(true)
 				if d.store != nil {
 					d.store.flush()

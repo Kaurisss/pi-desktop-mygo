@@ -75,6 +75,22 @@ type conversation struct {
 	refreshVersion                uint64
 	stateVersion                  uint64
 	refreshPending                bool
+	WorkTabs                      []*workTab
+	ActiveWorkTab                 string
+	LastRevealedWorkTab           string
+	WorkTabIndex                  int
+	ParentKey                     string
+	SideModelOpen                 bool
+	SideContextOpen               bool
+	SideFocusPrompt               bool
+}
+
+func isSideChatKey(key string) bool {
+	return strings.HasPrefix(key, "sidechat-") || strings.Contains(key, "-sidechat-")
+}
+
+func (v *conversation) isSideChat() bool {
+	return v != nil && (v.ParentKey != "" || isSideChatKey(v.Key))
 }
 
 type artifact struct {
@@ -135,12 +151,17 @@ type desktop struct {
 	workspaceExists                        map[string]bool
 	workspaceChecked                       map[string]bool
 	tab                                    int
+	lastLegacyTab                          int
+	workMaximized                          bool
+	sideChats                              map[string]*conversation
+	renderConv                             *conversation
 	fileQuery                              string
 	folders                                map[string]bool
 	preview                                *previewState
 	contextOpen, modelOpen, permissionOpen bool
 	modelQuery                             string
 	completion                             *completionState
+	completionKey                          string
 	historyIndex                           int
 	historyDraft                           string
 	history                                []string
@@ -166,6 +187,7 @@ type desktop struct {
 	clipboardFiles                         func() ([]string, error)
 	clipboardImage                         func() []byte
 	updates                                updateService
+	storybook                              *storybookState
 }
 
 type toast struct {
@@ -188,7 +210,8 @@ func newDesktop(update func(func())) *desktop {
 		preferences: defaultPreferences(), collapsedProjects: map[string]bool{},
 		expandedProjects: map[string]bool{}, hiddenWorkspaces: map[string]bool{},
 		workspaceExists: map[string]bool{}, workspaceChecked: map[string]bool{},
-		folders: map[string]bool{}, historyIndex: -1, renderCache: newRenderCache()}
+		folders: map[string]bool{}, historyIndex: -1, lastLegacyTab: 0,
+		sideChats: map[string]*conversation{}, renderCache: newRenderCache()}
 	d.views[d.active] = newConversation(d.active, "", initialState())
 	return d
 }
@@ -210,7 +233,21 @@ func newConversation(key, root string, state model.State) *conversation {
 	return &conversation{Key: key, Workspace: root, State: state, Open: map[string]bool{}, Artifacts: map[string]*artifact{}}
 }
 
-func (d *desktop) current() *conversation { return d.views[d.active] }
+func (d *desktop) mainConversation() *conversation { return d.views[d.active] }
+
+func (d *desktop) current() *conversation {
+	if d.renderConv != nil {
+		return d.renderConv
+	}
+	return d.views[d.active]
+}
+
+func (d *desktop) withConversation(v *conversation, fn func()) {
+	prev := d.renderConv
+	d.renderConv = v
+	defer func() { d.renderConv = prev }()
+	fn()
+}
 func (d *desktop) schedule(fn func()) {
 	if !d.closed.Load() {
 		d.update(func() {
@@ -225,6 +262,15 @@ func (d *desktop) params(v *conversation, extra map[string]any) map[string]any {
 	params := map[string]any{"workspace": v.Workspace, "sessionId": nil, "clientKey": v.Key}
 	if v.SessionID != "" {
 		params["sessionId"] = v.SessionID
+	}
+	if v.isSideChat() {
+		params["ephemeral"] = true
+		if v.ParentKey != "" {
+			params["parentClientKey"] = v.ParentKey
+			if parent := d.views[v.ParentKey]; parent != nil && parent.SessionID != "" {
+				params["parentSessionId"] = parent.SessionID
+			}
+		}
 	}
 	for key, value := range extra {
 		params[key] = value
@@ -356,7 +402,13 @@ func (d *desktop) sendAttached(text string, v *conversation, attachments []model
 	if text == "" && len(attachments) > 0 {
 		text = "请分析这些附件"
 	}
-	if text == "" || v.Loading {
+	if text == "" {
+		return
+	}
+	if v.Loading {
+		if v.Draft == "" && len(v.Attachments) == 0 {
+			v.Draft, v.Attachments = text, attachments
+		}
 		return
 	}
 	if strings.HasPrefix(text, "/") {
@@ -396,6 +448,10 @@ func (d *desktop) sendAttached(text string, v *conversation, attachments []model
 		v.Queue = append(v.Queue, queuedPrompt{Text: text, Attachments: attachments})
 		return
 	}
+	isSideChat := v.isSideChat()
+	if isSideChat {
+		d.setSideChatTabTitle(v.Key, text)
+	}
 	v.sendGeneration++
 	generation := v.sendGeneration
 	previousRun := v.State.RunID
@@ -406,7 +462,9 @@ func (d *desktop) sendAttached(text string, v *conversation, attachments []model
 	v.CancelPending = false
 	v.Loaded = true
 	v.StartedAt = time.Now()
-	d.rememberPrompt(text)
+	if !isSideChat {
+		d.rememberPrompt(text)
+	}
 	user := &model.FeedItem{ID: fmt.Sprint("user-", d.next.Add(1)), Kind: "user", Text: text, Attachments: attachments, StartedAt: v.StartedAt}
 	v.append(user,
 		&model.FeedItem{ID: fmt.Sprint("thinking-", d.next.Add(1)), Kind: "thinking", Text: "正在思考", StartedAt: v.StartedAt})
@@ -414,7 +472,11 @@ func (d *desktop) sendAttached(text string, v *conversation, attachments []model
 		SessionID string `json:"sessionId"`
 		RunID     string `json:"runId"`
 	}
-	d.request(v, "sendPrompt", map[string]any{"text": text, "model": v.State.Model, "attachments": attachments, "asyncStart": true}, &result, func(err error) {
+	sendParams := map[string]any{"text": text, "model": v.State.Model, "attachments": attachments, "asyncStart": true}
+	if isSideChat {
+		sendParams["ephemeral"] = true
+	}
+	d.request(v, "sendPrompt", sendParams, &result, func(err error) {
 		if generation != v.sendGeneration {
 			return
 		}
@@ -470,7 +532,9 @@ func (d *desktop) sendAttached(text string, v *conversation, attachments []model
 		v.SessionID = result.SessionID
 		v.State.RunID = result.RunID
 		v.AwaitingRun = false
-		d.refreshSessions(v)
+		if !isSideChat {
+			d.refreshSessions(v)
+		}
 	})
 }
 
@@ -593,6 +657,10 @@ func (d *desktop) slash(text string, v *conversation) {
 			v.Error = "当前回合结束后才能执行命令"
 			return
 		}
+		if v.isSideChat() {
+			d.resetSideChat(v)
+			return
+		}
 		d.newSession(v.Workspace)
 		return
 	case "/sessions":
@@ -607,12 +675,20 @@ func (d *desktop) slash(text string, v *conversation) {
 		}
 	case "/model":
 		if len(command) == 1 {
-			d.modelOpen = true
+			if v.isSideChat() {
+				v.SideModelOpen = true
+			} else {
+				d.modelOpen = true
+			}
 			return
 		}
 	case "/effort", "/thinking":
 		if len(command) == 1 {
-			d.modelOpen = true
+			if v.isSideChat() {
+				v.SideModelOpen = true
+			} else {
+				d.modelOpen = true
+			}
 			return
 		}
 	case "/help":
@@ -663,7 +739,11 @@ func (d *desktop) slash(text string, v *conversation) {
 		}
 		switch result.Action {
 		case "new":
-			d.newSession(v.Workspace)
+			if v.isSideChat() {
+				d.resetSideChat(v)
+			} else {
+				d.newSession(v.Workspace)
+			}
 		case "clear":
 			v.Items = nil
 			v.History = nil
@@ -679,9 +759,15 @@ func (d *desktop) slash(text string, v *conversation) {
 				v.StartedAt = time.Now()
 			}
 		case "open_model":
-			d.modelOpen = true
+			if v.isSideChat() {
+				v.SideModelOpen = true
+			} else {
+				d.modelOpen = true
+			}
 		case "renamed":
-			d.refreshSessions(v)
+			if !v.isSideChat() {
+				d.refreshSessions(v)
+			}
 		case "reloaded":
 			d.reloadPiResources(nil)
 		case "skills":

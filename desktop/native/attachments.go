@@ -191,21 +191,45 @@ func (d *desktop) chooseAttachments(v *conversation) {
 }
 
 func (d *desktop) addAttachments(v *conversation, paths []string) {
+	d.addAttachmentsWithCallback(v, paths, nil)
+}
+
+func (d *desktop) addAttachmentsWithCallback(v *conversation, paths []string, onDone func(ok bool, reason string, toasted bool)) {
+	finish := func(ok bool, reason string, toasted bool) {
+		if onDone != nil {
+			onDone(ok, reason, toasted)
+		}
+	}
 	if v.Workspace == "" {
-		v.Error = tr("请先选择工作区")
-		d.toast(tr("无法添加附件"), tr("请先选择工作区"), "warning")
+		reason := tr("请先选择工作区")
+		v.Error = reason
+		d.toast(tr("无法添加附件"), reason, "warning")
+		finish(false, reason, true)
 		return
 	}
 	if v.Uploading {
-		v.Error = tr("附件正在添加，请稍候")
+		reason := tr("附件正在添加，请稍候")
+		v.Error = reason
+		finish(false, reason, false)
 		return
+	}
+	existingAssetIDs := make([]string, 0, len(v.Attachments))
+	for _, file := range v.Attachments {
+		existingAssetIDs = append(existingAssetIDs, file.AssetID)
 	}
 	v.Uploading = true
 	var added []model.Attachment
-	d.request(v, "importAttachments", map[string]any{"paths": paths}, &added, func(err error) {
+	d.request(v, "importAttachments", map[string]any{"paths": paths, "existingAssetIds": existingAssetIDs}, &added, func(err error) {
 		v.Uploading = false
 		if err != nil {
 			d.error(v, err)
+			finish(false, tr(err.Error()), false)
+			return
+		}
+		if len(added) == 0 {
+			reason := tr("未能导入附件")
+			v.Error = reason
+			finish(false, reason, false)
 			return
 		}
 		files := slices.Clone(v.Attachments)
@@ -219,12 +243,15 @@ func (d *desktop) addAttachments(v *conversation, paths []string) {
 			total += file.Size
 		}
 		if len(files) > 10 || total > 24000000 {
-			v.Error = tr("最多 10 个附件，总大小不能超过 24 MB")
+			reason := tr("最多 10 个附件，总大小不能超过 24 MB")
+			v.Error = reason
+			finish(false, reason, false)
 			return
 		}
 		v.Attachments = files
 		v.Error = ""
 		d.focusPrompt = d.active == v.Key
+		finish(true, "", false)
 	})
 }
 

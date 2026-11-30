@@ -63,6 +63,12 @@ func (d *desktop) handleEvent(event bridge.Event) {
 					d.finish(v, bridge.Event{Event: "bridge_error", Fatal: true})
 				}
 			}
+			for _, v := range d.sideChats {
+				if v.Busy || v.AwaitingRun || v.State.Running || (v.stream != nil && v.stream.Pending) || (v.reasoning != nil && v.reasoning.Pending) {
+					v.sendGeneration++
+					d.finish(v, bridge.Event{Event: "bridge_error", Fatal: true})
+				}
+			}
 		}
 		return
 	}
@@ -77,29 +83,42 @@ func (d *desktop) handleEvent(event bridge.Event) {
 		}
 		return
 	}
-	v := d.views[event.ClientKey]
-	if event.Event == "warning" && event.ClientKey == "" && event.SessionID == "" {
-		v = d.current()
-	}
-	if event.SessionID != "" && (v == nil || v.SessionID == "") {
-		for _, candidate := range d.views {
-			if candidate.SessionID == event.SessionID {
-				v = candidate
-				break
+	var v *conversation
+	if isSideChatKey(event.ClientKey) {
+		if d.sideChats != nil {
+			v = d.sideChats[event.ClientKey]
+		}
+		if v == nil {
+			return
+		}
+	} else {
+		v = d.views[event.ClientKey]
+		if v == nil && d.sideChats != nil {
+			v = d.sideChats[event.ClientKey]
+		}
+		if event.Event == "warning" && event.ClientKey == "" && event.SessionID == "" {
+			v = d.current()
+		}
+		if event.SessionID != "" && (v == nil || v.SessionID == "") {
+			for _, candidate := range d.views {
+				if candidate.SessionID == event.SessionID {
+					v = candidate
+					break
+				}
 			}
 		}
-	}
-	if v == nil || (event.SessionID != "" && v.SessionID != "" && v.SessionID != event.SessionID) {
-		v = nil
-		for _, candidate := range d.views {
-			if event.SessionID != "" && candidate.SessionID == event.SessionID {
-				v = candidate
-				break
+		if v == nil || (event.SessionID != "" && v.SessionID != "" && v.SessionID != event.SessionID) {
+			v = nil
+			for _, candidate := range d.views {
+				if event.SessionID != "" && candidate.SessionID == event.SessionID {
+					v = candidate
+					break
+				}
 			}
 		}
-	}
-	if v == nil {
-		return
+		if v == nil {
+			return
+		}
 	}
 	if event.SessionID != "" && v.SessionID == "" {
 		v.SessionID = event.SessionID
@@ -413,12 +432,15 @@ func (d *desktop) finish(v *conversation, event bridge.Event) {
 		}
 		v.append(&model.FeedItem{ID: fmt.Sprint("pause-", d.next.Add(1)), Kind: "notice", Tone: "warning", Text: "任务已暂停：" + reason + "。可输入 /continue 继续"})
 	}
+	isSideChat := v.isSideChat()
 	if !event.Fatal {
 		d.refreshState(v)
-		d.refresh(v, true)
-		d.refreshSessions(v)
+		if !isSideChat {
+			d.refresh(v, true)
+			d.refreshSessions(v)
+		}
 	}
-	if event.Event != "bridge_error" {
+	if event.Event != "bridge_error" && !isSideChat {
 		d.signal(v, "任务已结束", v.title(d.sessions))
 	}
 	if d.messageQueue {

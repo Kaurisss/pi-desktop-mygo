@@ -851,4 +851,68 @@ Pi 资源|Pi resources
 Agent 协议版本 %d 低于桌面端需要的 %d，请升级 Pi Sidecar。|Agent protocol %d is older than the %d this desktop needs; please upgrade Pi Sidecar.
 已创建分叉会话|Forked conversation created
 自动检查并获取 Pi Desktop 的签名更新。|Automatically check for and download signed Pi Desktop updates.
+用时 %s|Thought for %s
+编辑了文件|Edited files
+查看了文件|Viewed files
+运行了命令|Ran commands
+搜索了代码|Searched code
+委派了子任务|Delegated tasks
+执行了操作|Ran actions
+正在编辑文件|Editing files
+正在查看文件|Viewing files
+正在运行命令|Running commands
+正在搜索代码|Searching code
+正在执行操作|Running actions
+成功|Succeeded
+运行中|Running
+已创建|Created
+创建|Create
+查找|Find
+已查找|Found
+侧边聊天|Side chat
+变更|Changes
+浏览器|Browser
+新标签页|New tab
+关闭标签页|Close tab
+新建标签页|New tab
+加宽右侧面板|Expand panel width
+恢复面板宽度|Restore panel width
+搜索文件或输入 URL|Search files or enter URL
+在内置浏览器打开|Open in built-in browser
+打开网页|Open webpage
+未找到匹配文件，按 Enter 可按网址打开|No matching files; press Enter to open as URL
+更多工作区功能|More workspace tools
+任务与统计|Tasks & usage
+内置浏览器|Built-in browser
+临时聊天|Temporary chat
+不保存到历史|Not saved to history
+选择临时聊天模型|Choose side chat model
+清空临时聊天|Clear temporary chat
+临时侧边聊天|Temporary side chat
+与主对话并行提问，关闭标签页后自动清除，不会写入历史记录。|Ask alongside your main conversation. Automatically cleared when closed and never saved to history.
+基于当前主对话上下文随时提问，不会影响主会话或写入历史记录。|Ask using the main conversation's context without affecting it or saving to history.
+解释当前改动|Explain current changes
+梳理项目结构|Outline project structure
+临时聊天记录|Temporary chat history
+临时聊天输入框|Temporary chat input
+发消息进行临时对话…|Send a temporary message…
+发送|Send
+停止|Stop
+网页截图失败|Failed to capture webpage
+已截取网页|Captured webpage
+截图已添加到主对话输入框|Screenshot attached to main composer
+后退|Back
+前进|Forward
+刷新页面|Reload page
+停止加载|Stop loading
+浏览器地址栏|Browser address bar
+截图添加到对话|Attach screenshot to chat
+在外部浏览器中打开|Open in external browser
+内置浏览器仅在桌面窗口模式下运行|Built-in browser runs only in desktop window mode
+未检测到 WebView2 Runtime，请在外部浏览器中打开|WebView2 Runtime not detected; open in external browser instead
+Agent bridge 不可用|Agent bridge unavailable
+新建侧边聊天|New side chat
+全部标签页|All tabs
+未能导入附件|Failed to import attachment
+网页截图未添加|Webpage screenshot not added
 `
