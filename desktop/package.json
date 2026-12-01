@@ -1,6 +1,6 @@
 {
   "name": "pi-desktop",
-  "version": "3.2.1",
+  "version": "0.0.1",
   "private": true,
   "scripts": {
     "sidecar:build": "npm --prefix pi-sidecar run build",

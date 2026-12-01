@@ -1,7 +1,7 @@
 {
   "name": "Pi Desktop",
-  "identifier": "com.pi.desktop",
-  "version": "3.2.1",
+  "identifier": "dev.jslau.pidesktop",
+  "version": "0.0.1",
   "copyright": "Copyright 2026 Pi Desktop contributors",
   "icon": "resources/logo.png",
   "out": "../../output/native",

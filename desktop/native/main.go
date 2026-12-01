@@ -18,7 +18,7 @@ import (
 	"pi.desktop/internal/workspace"
 )
 
-const appVersion = "3.2.1"
+const appVersion = "0.0.1"
 
 func projectRoot() string {
 	if override := os.Getenv("PI_PROJECT_ROOT"); override != "" {
