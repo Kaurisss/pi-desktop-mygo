@@ -4,10 +4,11 @@ import (
 	"context"
 	"fmt"
 	"github.com/egoist/mygo/ui"
-	"pi.desktop/internal/model"
 	"os"
+	"pi.desktop/internal/model"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -228,6 +229,92 @@ func (d *desktop) forkFromEntry(v *conversation, entryID string) {
 		d.activate(forked.Key)
 		d.toast(tr("已创建分叉会话"), result.Session.Title, "success")
 		d.refresh(forked, true)
+	})
+}
+
+func (d *desktop) submitEditPrompt(v *conversation) {
+	if v == nil || v.EditingItemID == "" || v.EditingSubmitting {
+		return
+	}
+	if v.Busy || v.Loading {
+		v.Error = tr("当前会话正在运行，结束后才能编辑")
+		return
+	}
+	text := strings.TrimSpace(v.EditingDraft)
+	attachments := slices.Clone(v.EditingAttachments)
+	if text == "" && len(attachments) == 0 {
+		v.Error = tr("请输入消息内容或保留至少一个附件")
+		return
+	}
+	if strings.HasPrefix(text, "/") && len(attachments) > 0 {
+		v.Error = "附件不能随斜杠命令发送"
+		return
+	}
+	if v.Workspace == "" && !strings.HasPrefix(text, "/") {
+		v.Error = "请先选择本地工作区"
+		return
+	}
+	if problem := d.attachmentProblem(v, attachments); problem != "" {
+		v.Error = problem
+		return
+	}
+	editingID := v.EditingItemID
+	var entryID string
+	for _, item := range v.Items {
+		if item.ID == editingID && item.Kind == "user" {
+			entryID = item.EntryID
+			break
+		}
+	}
+	if entryID == "" {
+		v.Error = tr("当前消息暂不支持上下文回退")
+		return
+	}
+	v.EditingSubmitting = true
+	v.Error = ""
+	params := map[string]any{"entryId": entryID, "summarize": false}
+	var result struct {
+		Cancelled  bool        `json:"cancelled"`
+		LeafID     string      `json:"leafId"`
+		EditorText string      `json:"editorText"`
+		State      model.State `json:"state"`
+	}
+	d.request(v, "navigateTree", params, &result, func(err error) {
+		v.EditingSubmitting = false
+		if err != nil {
+			d.error(v, err)
+			return
+		}
+		if result.Cancelled {
+			v.clearEditing()
+			return
+		}
+		if result.State.SessionID != "" {
+			v.State = result.State
+			v.SessionID = result.State.SessionID
+		}
+		idx := -1
+		for i, item := range v.Items {
+			if item.ID == editingID {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			v.clearEditing()
+			return
+		}
+		v.Items = slices.Clone(v.Items[:idx])
+		if v.HistoryCount > len(v.Items) {
+			v.HistoryCount = len(v.Items)
+		}
+		if len(v.Items) == 0 && v.History != nil && v.History.MessageOffset == 0 {
+			v.History = nil
+		}
+		v.clearEditing()
+		v.Error = ""
+		v.rebuildRows()
+		d.sendAttached(text, v, attachments)
 	})
 }
 

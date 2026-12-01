@@ -123,11 +123,7 @@ func (d *desktop) feed(c *ui.Context, p palette) {
 			ui.List(c, &v.List, len(v.Rows), func(i int) {
 				row := v.Rows[i]
 				ui.Column(c).FillWidth().MaxWidth(feedWidth).Margin(0, ui.Auto).Padding(0, 28).Children(func() {
-					if row.Tools != nil {
-						d.toolGroup(c, p, row)
-					} else {
-						d.message(c, p, row.Item, i == len(v.Rows)-1)
-					}
+					d.feedRow(c, p, row, i == len(v.Rows)-1)
 				})
 			}).Fill().Gap(16).Padding(16, 0, bottom, 0).ScrollbarInsets(16, 0, bottom-12, 0).Label(tr("对话记录")).Role(ui.RoleList)
 			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(16).PassThrough().Material(glass.ScrollEdge{Background: p.Main})
@@ -197,6 +193,10 @@ func (d *desktop) message(c *ui.Context, p palette, item *model.FeedItem, last b
 	v := d.current()
 	switch item.Kind {
 	case "user":
+		if v.EditingItemID == item.ID && !v.Busy {
+			d.userPromptEditCard(c, p, v, item)
+			return
+		}
 		turn := ui.Column(c).AlignItems(ui.End).Gap(6).Margin(6, 0, 0, 0).Transition(enterMotion)
 		turn.Children(func() {
 			if len(item.Attachments) > 0 {
@@ -207,15 +207,18 @@ func (d *desktop) message(c *ui.Context, p palette, item *model.FeedItem, last b
 				card.Shadow(0, 1, 3, 0, ui.RGBA(20, 20, 19, 0.05))
 			}
 			card.Children(func() {
-				ui.Row(c).Gap(6).Children(func() {
-					ui.Text(c, "USER PROMPT").Font(monoFont).FontSize(p.font(fontMicro)).FontWeight(600).TextColor(p.Text3)
-					if v.State.Branch != "" {
-						ui.Text(c, "· "+v.State.Branch).Font(monoFont).FontSize(p.font(fontMicro)).TextColor(p.Text3)
-					}
-					if !item.StartedAt.IsZero() {
-						ui.Text(c, "· "+item.StartedAt.Format("15:04")).Font(monoFont).FontSize(p.font(fontMicro)).TextColor(p.Text4)
-					}
-				})
+				var meta []string
+				if v.State.Branch != "" {
+					meta = append(meta, v.State.Branch)
+				}
+				if !item.StartedAt.IsZero() {
+					meta = append(meta, item.StartedAt.Format("15:04"))
+				}
+				if len(meta) > 0 {
+					ui.Row(c).Gap(6).Children(func() {
+						ui.Text(c, strings.Join(meta, " · ")).Font(monoFont).FontSize(p.font(fontMicro)).TextColor(p.Text3)
+					})
+				}
 				userPromptBody(c, p, item.Text)
 			})
 			actions := ui.Row(c).Height(26).Gap(2).Margin(-2, 0, 0, 0)
@@ -226,13 +229,14 @@ func (d *desktop) message(c *ui.Context, p palette, item *model.FeedItem, last b
 				if iconButton(c, p, "Copy", tr("复制消息")).Size(26, 26).Clicked() {
 					c.WriteClipboard(item.Text)
 				}
-				if !v.Busy && item.EntryID != "" && iconButton(c, p, "GitBranch", tr("从此消息分叉新会话")).Size(26, 26).Clicked() {
+				if !v.Busy && !v.EditingSubmitting && item.EntryID != "" && iconButton(c, p, "GitBranch", tr("从此消息分叉新会话")).Size(26, 26).Clicked() {
 					d.forkFromEntry(v, item.EntryID)
 				}
-				if !v.Busy && iconButton(c, p, "PencilLine", tr("编辑并重新发送")).Size(26, 26).Clicked() {
-					v.Draft = item.Text
-					v.Attachments = append([]model.Attachment(nil), item.Attachments...)
-					d.focusPrompt = true
+				if !v.Busy && !v.Loading && !v.EditingSubmitting && item.EntryID != "" && iconButton(c, p, "PencilLine", tr("编辑")).Size(26, 26).Clicked() {
+					v.EditingItemID = item.ID
+					v.EditingDraft = item.Text
+					v.EditingAttachments = append([]model.Attachment(nil), item.Attachments...)
+					v.EditingFocus = true
 				}
 			})
 		})
@@ -248,9 +252,6 @@ func (d *desktop) message(c *ui.Context, p palette, item *model.FeedItem, last b
 					ui.Box(c).Size(28, 28).Center().Children(func() { spark(c, 16, p.Accent, false) })
 					if iconButton(c, p, "Copy", tr("复制回复")).Size(28, 28).Clicked() {
 						c.WriteClipboard(item.Text)
-					}
-					if !v.Busy && iconButton(c, p, "RotateCcw", tr("重新生成")).Size(28, 28).Clicked() {
-						d.promptRetry()
 					}
 				})
 			} else {
@@ -313,6 +314,95 @@ func (d *desktop) message(c *ui.Context, p palette, item *model.FeedItem, last b
 	}
 }
 
+func (d *desktop) userPromptEditCard(c *ui.Context, p palette, v *conversation, item *model.FeedItem) {
+	editor := ui.Column(c.Key("edit-prompt-"+item.ID)).FillWidth().Margin(6, 0, 2, 0).Radius(14).Background(p.Input).Border(1, p.Border).Transition(fastMotion)
+	if editor.FocusWithin() {
+		editor.BorderColor(p.BorderStrong)
+	}
+	if p.Dark {
+		editor.Shadow(0, 4, 16, -4, ui.RGBA(0, 0, 0, 0.34))
+	} else {
+		editor.Shadow(0, 2, 12, -2, ui.RGBA(0, 0, 0, 0.06))
+	}
+	editor.Children(func() {
+		if len(v.EditingAttachments) > 0 {
+			beforeAtt := len(v.EditingAttachments)
+			ui.Column(c).Padding(10, 12, 0, 12).Gap(6).Children(func() {
+				ui.Scroll(c).FillWidth().MaxHeight(112).Children(func() {
+					d.attachmentChipsList(c, p, &v.EditingAttachments, true)
+				})
+				if problem := d.attachmentProblem(v, v.EditingAttachments); problem != "" {
+					ui.Text(c, problem).FontSize(p.font(fontCaption)).TextColor(p.Warning)
+				}
+			})
+			if len(v.EditingAttachments) != beforeAtt {
+				v.EditingFocus = true
+			}
+		}
+		lines := strings.Count(v.EditingDraft, "\n") + 1
+		input := ui.TextAreaBase(c.Key("edit-input-"+item.ID), &v.EditingDraft).Label(tr("编辑提示词")).Placeholder(tr("修改提示词…")).
+			FillWidth().Height(min(220, float32(lines)*22.5+24)).MinHeight(52).
+			Padding(12, 16, 4, 16).FontSize(p.font(fontProse)).LineHeight(1.55)
+		composing := input.Composing()
+		if v.EditingFocus {
+			input.Focus()
+			n := len([]rune(v.EditingDraft))
+			input.SetTextSelection(n, n)
+			v.EditingFocus = false
+		}
+		input.OnTextKey(func(k ui.TextKey) bool {
+			if composing {
+				return false
+			}
+			plain := k.Mods == 0
+			if k.Key == ui.KeyEscape && plain {
+				if v.EditingSubmitting {
+					return true
+				}
+				v.clearEditing()
+				if v.isSideChat() {
+					v.SideFocusPrompt = true
+				} else {
+					d.focusPrompt = true
+				}
+				return true
+			}
+			if k.Key == ui.KeyEnter {
+				send := (d.preferences.SendKey == "enter" && plain) || (d.preferences.SendKey != "enter" && k.Mods == ui.Cmd)
+				if !send {
+					return false
+				}
+				v.EditingDraft = k.Text()
+				d.submitEditPrompt(v)
+				return true
+			}
+			return false
+		})
+		ui.Row(c).Padding(4, 10, 10, 14).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+				icon(c, "GitBranch", 13, p.Text3)
+				ui.Text(c, tr("发送时将回退上下文至此处")).Grow(1).Basis(0).MinWidth(0).SingleLine().FontSize(p.font(fontCaption)).TextColor(p.Text3)
+			})
+			cancel := button(c, p, "取消", "", false).Radius(8).Disabled(v.EditingSubmitting)
+			if cancel.Clicked() {
+				v.clearEditing()
+			}
+			canSend := !v.EditingSubmitting && !v.Busy && !v.Loading &&
+				(strings.TrimSpace(v.EditingDraft) != "" || len(v.EditingAttachments) > 0)
+			send := button(c, p, "发送", "ArrowUp", true).Radius(8).Disabled(!canSend)
+			if !canSend {
+				send.Opacity(0.45)
+			}
+			if v.EditingSubmitting {
+				spinner(c, p)
+			}
+			if send.Clicked() {
+				d.submitEditPrompt(v)
+			}
+		})
+	})
+}
+
 // shimmer sets text with a soft band of light moving across it, the way
 // Claude shows a step in progress, in frames that only paint.
 func shimmer(c *ui.Context, p palette, text string) ui.Element {
@@ -359,10 +449,7 @@ func formatCompactDuration(d time.Duration) string {
 func (d *desktop) reasoningView(c *ui.Context, p palette, item *model.FeedItem) {
 	v := d.current()
 	key := "reasoning-" + item.ID
-	open, stored := v.Open[key]
-	if !stored {
-		open = item.Pending
-	}
+	open := v.Open[key]
 	root := ui.Column(c.Key(key)).FillWidth().Gap(4).Transition(enterMotion)
 	scroll := ui.Local(root, "scroll", func() ui.ScrollState { return ui.ScrollState{} })
 	root.Children(func() {
@@ -463,6 +550,251 @@ func toolGroupSummary(tools []*model.FeedItem, running bool) (string, string) {
 	return strings.Join(parts, tr("、")), groupIcon
 }
 
+// feedRow renders one grouped row in either the main feed or a side chat pane.
+func (d *desktop) feedRow(c *ui.Context, p palette, row model.FeedRow, last bool) {
+	switch {
+	case row.Process != nil:
+		d.processGroup(c, p, row)
+	case row.Tools != nil:
+		d.toolGroup(c, p, row)
+	default:
+		d.message(c, p, row.Item, last)
+	}
+}
+
+// processGroup collapses a turn's intermediate steps (reasoning, interim assistant
+// commentary, and tool calls) into one ChatGPT-style expandable summary row.
+func (d *desktop) processGroup(c *ui.Context, p palette, row model.FeedRow) {
+	v := d.current()
+	running := false
+	interrupted := row.Summary != nil && row.Summary.Interrupted
+	failed := 0
+	var tools []*model.FeedItem
+	var earliest, latest time.Time
+	considerStamp := func(ts time.Time, start bool) {
+		if ts.IsZero() {
+			return
+		}
+		if earliest.IsZero() || ts.Before(earliest) {
+			earliest = ts
+		}
+		if latest.IsZero() || ts.After(latest) {
+			latest = ts
+		}
+		_ = start
+	}
+	for _, item := range row.Process {
+		if item.Pending {
+			running = true
+		}
+		if item.Interrupted {
+			interrupted = true
+		}
+		if item.Kind == "tool" {
+			tools = append(tools, item)
+			if !item.Pending && !item.Interrupted && !item.Success {
+				failed++
+			}
+		}
+		considerStamp(item.StartedAt, true)
+		considerStamp(item.EndedAt, false)
+	}
+	var elapsed time.Duration
+	if row.Summary != nil && !row.Summary.StartedAt.IsZero() && !row.Summary.EndedAt.IsZero() && row.Summary.EndedAt.After(row.Summary.StartedAt) {
+		elapsed = row.Summary.EndedAt.Sub(row.Summary.StartedAt)
+	} else if !earliest.IsZero() {
+		if running {
+			elapsed = time.Since(earliest)
+		} else if !latest.IsZero() && latest.After(earliest) {
+			elapsed = latest.Sub(earliest)
+		}
+	}
+	var label string
+	if running {
+		if len(tools) > 0 {
+			label, _ = toolGroupSummary(tools, true)
+		} else {
+			label = tr("正在思考…")
+		}
+		if elapsed >= 2*time.Second {
+			label += " · " + formatDuration(elapsed)
+		}
+		if !earliest.IsZero() {
+			c.After(time.Second)
+		}
+	} else {
+		if elapsed > 0 {
+			dur := elapsed
+			if dur < time.Second {
+				dur = time.Second
+			}
+			label = trf("用时 %s", formatDuration(dur))
+		} else if len(tools) > 0 {
+			label, _ = toolGroupSummary(tools, false)
+		} else {
+			label = tr("思考过程")
+		}
+		if interrupted {
+			label = tr("已中断") + " · " + label
+		}
+	}
+	key := "process-" + row.ID
+	open, stored := v.Open[key]
+	if !stored {
+		open = d.preferences.ExpandTools
+	}
+	ui.Column(c.Key(key)).FillWidth().Gap(4).Children(func() {
+		accessLabel := label
+		if len(tools) == 0 {
+			accessLabel = tr("思考过程")
+		}
+		head := ui.ButtonBase(c).Label(accessLabel).Description(tr("展开或收起运行过程")).Expanded(open).
+			Height(26).Padding(0, 6, 0, 0).Gap(6).Radius(6).Justify(ui.Start).Transition(fastMotion)
+		headerColor := p.Text3
+		if head.Hovered() || running {
+			headerColor = p.Text2
+		}
+		head.Children(func() {
+			if running {
+				spark(c, 13, p.Accent, true)
+				shimmer(c, p, label).FontSize(p.font(fontBody))
+			} else {
+				ui.Text(c, label).SingleLine().Shrink(1).MinWidth(0).FontSize(p.font(fontBody)).TextColor(headerColor)
+			}
+			if failed > 0 && !running {
+				ui.Text(c, "· "+fmt.Sprintf(tr("%d 个失败"), failed)).NoWrap().Shrink(0).FontSize(p.font(fontCaption)).TextColor(p.Danger)
+			}
+			disclosure(c, p, open)
+		})
+		if head.Clicked() {
+			v.Open[key] = !open
+		}
+		if !open {
+			d.collapsedToolImages(c, p, tools)
+			return
+		}
+		ui.Column(c).FillWidth().Padding(4, 0, 2, 0).Gap(10).
+			Transition(ui.ElementTransition{Duration: 220 * time.Millisecond, Ease: ui.CubicBezier(0.2, 0.8, 0.2, 1), Enter: &ui.Motion{Collapse: true}, Exit: &ui.Motion{Collapse: true}}).
+			Children(func() {
+				n := len(row.Process)
+				for i := 0; i < n; {
+					item := row.Process[i]
+					if item.Kind == "tool" {
+						j := i + 1
+						for j < n && row.Process[j].Kind == "tool" {
+							j++
+						}
+						if j-i == 1 {
+							d.stepWith(c, p, item, false)
+						} else {
+							d.toolGroup(c, p, model.FeedRow{ID: item.ID, Tools: row.Process[i:j]})
+						}
+						i = j
+						continue
+					}
+					switch item.Kind {
+					case "assistant":
+						d.renderProcessTextStep(c, p, v, item, false, n > 1)
+					case "reasoning":
+						d.renderProcessTextStep(c, p, v, item, true, n > 1)
+					case "thinking":
+						ui.Row(c).Height(24).Gap(8).Children(func() {
+							spark(c, 14, p.Accent, true)
+							shimmer(c, p, tr(item.Text)).Grow(1).Basis(0).MinWidth(0)
+						})
+					case "approval":
+						d.approval(c, p, item)
+					}
+					i++
+				}
+			})
+	})
+}
+
+// processTextSummary reports whether an intermediate thought/commentary step spans
+// multiple lines or exceeds a single compact row, plus its first-line preview and
+// non-empty line count.
+func processTextSummary(text string) (long bool, preview string, lines int) {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return false, "", 0
+	}
+	width := 0
+	for _, r := range trimmed {
+		if r == '\n' {
+			continue
+		}
+		if r > 0x7f {
+			width += 2
+		} else {
+			width++
+		}
+	}
+	for _, raw := range strings.Split(trimmed, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		lines++
+		if preview == "" {
+			preview = line
+		}
+	}
+	return lines > 1 || width > 140, preview, lines
+}
+
+func (d *desktop) renderProcessTextStep(c *ui.Context, p palette, v *conversation, item *model.FeedItem, mutedProse, allowFold bool) {
+	if strings.TrimSpace(item.Text) == "" {
+		return
+	}
+	renderBody := func() {
+		if mutedProse {
+			ui.Text(c, item.Text).FillWidth().Selectable().FontSize(p.font(fontSmall)).LineHeight(1.65).TextColor(p.Text3)
+		} else {
+			d.markdown(c, p, item.Text)
+		}
+	}
+	long, preview, lines := processTextSummary(item.Text)
+	if !allowFold || !long {
+		renderBody()
+		return
+	}
+	key := "step-" + item.ID
+	open, stored := v.Open[key]
+	if !stored {
+		open = d.preferences.ExpandTools
+	}
+	ui.Column(c.Key(key)).FillWidth().Gap(4).Children(func() {
+		head := ui.ButtonBase(c).Label(preview).Description(tr("展开或收起思考内容")).Expanded(open).
+			FillWidth().Height(26).Padding(0, 6, 0, 0).Gap(8).Radius(6).Justify(ui.Start).Transition(fastMotion)
+		textColor := p.Text2
+		if mutedProse {
+			textColor = p.Text3
+		}
+		if head.Hovered() || open {
+			textColor = p.Text
+		}
+		head.Children(func() {
+			if item.Pending {
+				spark(c, 13, p.Accent, true)
+			}
+			ui.Text(c, preview).Shrink(1).MinWidth(0).SingleLine().FontSize(p.font(fontBody)).TextColor(textColor)
+			if lines > 1 {
+				ui.Text(c, trf("%d 行", lines)).NoWrap().Shrink(0).FontSize(p.font(fontCaption)).TextColor(p.Text4)
+			}
+			disclosure(c, p, open)
+		})
+		if head.Clicked() {
+			v.Open[key] = !open
+		}
+		if open {
+			ui.Column(c).FillWidth().Margin(2, 0, 4, 7).Padding(2, 0, 2, 14).BorderWidth(0, 0, 0, 1).BorderColor(p.BorderSubtle).
+				Transition(ui.ElementTransition{Duration: 220 * time.Millisecond, Ease: ui.CubicBezier(0.2, 0.8, 0.2, 1), Enter: &ui.Motion{Collapse: true}, Exit: &ui.Motion{Collapse: true}}).
+				Children(renderBody)
+		}
+	})
+}
+
 // toolGroup is the activity of a turn: a quiet borderless summary header on
 // the canvas that expands onto a vertical rail of individual operations.
 func (d *desktop) toolGroup(c *ui.Context, p palette, row model.FeedRow) {
@@ -483,7 +815,7 @@ func (d *desktop) toolGroup(c *ui.Context, p palette, row model.FeedRow) {
 	}
 	open, stored := v.Open["group-"+row.ID]
 	if !stored {
-		open = running || d.preferences.ExpandTools
+		open = d.preferences.ExpandTools
 	}
 	label, groupIcon := toolGroupSummary(row.Tools, running)
 	ui.Column(c).FillWidth().Gap(2).Children(func() {
@@ -519,13 +851,17 @@ func (d *desktop) toolGroup(c *ui.Context, p palette, row model.FeedRow) {
 				})
 		}
 		if !open {
-			for _, item := range row.Tools {
-				if item.Success && len(item.Attachments) > 0 {
-					ui.Column(c).Margin(4, 0, 4, 23).Children(func() { d.readImages(c, p, item.Attachments) })
-				}
-			}
+			d.collapsedToolImages(c, p, row.Tools)
 		}
 	})
+}
+
+func (d *desktop) collapsedToolImages(c *ui.Context, p palette, tools []*model.FeedItem) {
+	for _, item := range tools {
+		if item.Success && len(item.Attachments) > 0 {
+			ui.Column(c).Margin(4, 0, 4, 23).Children(func() { d.readImages(c, p, item.Attachments) })
+		}
+	}
 }
 
 // tool shows one step directly on the canvas without a heavy card wrapper.
@@ -576,7 +912,7 @@ func (d *desktop) stepWith(c *ui.Context, p palette, item *model.FeedItem, force
 	}
 	open, stored := v.Open["tool-"+item.ID]
 	if !stored {
-		open = force || d.preferences.ExpandTools || (item.Pending && (item.Name == "bash" || item.Name == "powershell") && !waiting)
+		open = force || d.preferences.ExpandTools
 	}
 	isShell := item.Name == "bash" || item.Name == "powershell"
 	isEdit := item.Name == "edit" || item.Name == "write"

@@ -67,6 +67,7 @@ interface SessionSlot {
 	resourceLoader: DefaultResourceLoader;
 	unsubscribe: () => void;
 	runId: string;
+	userItemId?: string;
 	runStartedAt: number;
 	turnStartedAt: number;
 	firstTokenAt: number;
@@ -229,6 +230,15 @@ export class PiRouter {
 				return this.cmdPinSession(asString(params.sessionId) || sessionId, Boolean(params.pinned));
 			case "forkSession":
 				return this.cmdForkSession(clientKey, workspace, sessionId, asString(params.entryId));
+			case "navigateTree":
+				return this.cmdNavigateTree(
+					clientKey,
+					workspace,
+					sessionId,
+					asString(params.entryId),
+					Boolean(params.summarize),
+					parentRef,
+				);
 			case "getState":
 				return this.cmdGetState(clientKey, workspace, sessionId, parentRef);
 			case "listModels":
@@ -270,7 +280,7 @@ export class PiRouter {
 			case "importAttachments":
 				return this.cmdImportAttachments(params.paths, params.existingAssetIds);
 			case "attachmentPath":
-				return this.cmdAttachmentPath(asString(params.assetId));
+				return this.cmdAttachmentPath(clientKey, sessionId, asString(params.assetId));
 			default:
 				throw new Error(`Unsupported method: ${method}`);
 		}
@@ -869,6 +879,18 @@ export class PiRouter {
 			}
 			case "message_end": {
 				const msg = event.message as unknown as Record<string, unknown>;
+				if (msg.role === "user" && slot.userItemId) {
+					const itemId = slot.userItemId;
+					slot.userItemId = undefined;
+					// SessionManager appends the user entry synchronously after _emit() returns.
+					queueMicrotask(() => {
+						if (this.slots.get(clientKey) !== slot || slot.session.sessionId !== sessionId) return;
+						const entry = slot.session.sessionManager.getLeafEntry();
+						if (entry?.type === "message" && entry.message === event.message) {
+							emitAgentEvent("user_entry", { item_id: itemId, entry_id: entry.id });
+						}
+					});
+				}
 				if (msg.role === "assistant") {
 					const content = Array.isArray(msg.content) ? msg.content : [];
 					const textParts: string[] = [];
@@ -984,6 +1006,7 @@ export class PiRouter {
 				const finishedRunId = slot.runId;
 				const wasAborted = event.aborted || slot.aborted;
 				slot.runId = "";
+				slot.userItemId = undefined;
 				slot.aborted = false;
 				const file = slot.session.sessionFile;
 				if (file && sessionId) {
@@ -1190,6 +1213,29 @@ export class PiRouter {
 		const ctxUsage = session.getContextUsage();
 		const contextWindow = ctxUsage?.contextWindow ?? model?.contextWindow ?? 200000;
 		const contextTokens = ctxUsage?.tokens ?? 0;
+		let systemTokens = 0;
+		let toolTokens = 0;
+		let messageTokens = 0;
+		if (contextTokens > 0) {
+			const rawSystem = session.systemPrompt ? Math.ceil(session.systemPrompt.length / 4) : 0;
+			const activeNames = new Set(session.getActiveToolNames());
+			let toolChars = 0;
+			for (const tool of session.getAllTools()) {
+				if (!activeNames.has(tool.name)) continue;
+				toolChars += tool.name.length + (tool.description?.length ?? 0);
+				if (tool.parameters) {
+					try {
+						toolChars += JSON.stringify(tool.parameters).length;
+					} catch {
+						toolChars += 120;
+					}
+				}
+			}
+			const rawTools = toolChars > 0 ? Math.ceil(toolChars / 4) : 0;
+			systemTokens = Math.min(contextTokens, rawSystem);
+			toolTokens = Math.min(Math.max(0, contextTokens - systemTokens), rawTools);
+			messageTokens = Math.max(0, contextTokens - systemTokens - toolTokens);
+		}
 
 		const usage: UsageInfo = {
 			input_tokens: stats.tokens.input,
@@ -1237,11 +1283,15 @@ export class PiRouter {
 			rounds: slot.rounds,
 			contextTokens,
 			contextWindow,
+			contextReserve:
+				model?.maxTokens && contextWindow > 0
+					? Math.min(Math.max(0, contextWindow - contextTokens), model.maxTokens)
+					: 0,
 			branch: "",
 			contextBreakdown: {
-				system: 0,
-				tools: 0,
-				messages: contextTokens,
+				system: systemTokens,
+				tools: toolTokens,
+				messages: messageTokens,
 			},
 			usage,
 			statistics,
@@ -1460,6 +1510,38 @@ export class PiRouter {
 		};
 	}
 
+	private async cmdNavigateTree(
+		clientKey: string,
+		workspace: string,
+		sessionId: string,
+		entryId: string,
+		summarize: boolean,
+		parentRef?: { clientKey: string; sessionId: string },
+	) {
+		return this.withSlotLock(clientKey, async () => {
+			const slot = await this.ensureSlotLocked(clientKey, workspace, sessionId || undefined, Boolean(parentRef), parentRef);
+			if (slot.session.isStreaming) {
+				throw new Error("当前会话正在运行，结束后才能编辑并重发");
+			}
+			const sm = slot.session.sessionManager;
+			const target = sm.getBranch().find((entry) => entry.id === entryId);
+			if (target?.type !== "message" || target.message.role !== "user") {
+				throw new Error("找不到可回退的消息节点");
+			}
+			const result = await slot.session.navigateTree(target.id, { summarize });
+			if (slot.ephemeral && !result.cancelled) {
+				// Prevent a subsequent sendPrompt from re-seeding the side-chat from its parent.
+				slot.ephemeralTurns = Math.max(1, slot.ephemeralTurns);
+			}
+			return {
+				cancelled: result.cancelled,
+				leafId: sm.getLeafId() ?? "",
+				editorText: result.editorText ?? "",
+				state: this.buildState(slot),
+			};
+		});
+	}
+
 	private async cmdGetState(
 		clientKey: string,
 		workspace: string,
@@ -1539,21 +1621,67 @@ export class PiRouter {
 		return this.buildState(slot);
 	}
 
-	private loadImagesFromAttachments(rawAttachments: unknown): ImageContent[] {
+	private extractHistoricalImage(
+		assetId: string,
+		slot?: SessionSlot,
+	): { data: string; mimeType: string; bytes: Buffer; ext: string } | null {
+		const match = /^([^:]+):(.+)-img-(\d+)$/.exec(assetId);
+		if (!slot || !match || match[1] !== slot.session.sessionId) return null;
+		const entryId = match[2];
+		const targetIdx = Number.parseInt(match[3], 10);
+		if (!entryId || !Number.isFinite(targetIdx) || targetIdx < 1) return null;
+		const entry = slot.session.sessionManager.getEntry(entryId);
+		if (entry?.type !== "message" || entry.message.role !== "user") return null;
+		const content = entry.message.content;
+		if (!Array.isArray(content)) return null;
+		let imgIdx = 0;
+		for (const part of content) {
+			if (!part || part.type !== "image") continue;
+			imgIdx++;
+			if (imgIdx !== targetIdx || typeof part.data !== "string") continue;
+			const mimeType = typeof part.mimeType === "string" && part.mimeType ? part.mimeType : "image/png";
+			const ext =
+				mimeType === "image/jpeg"
+					? ".jpg"
+					: mimeType === "image/webp"
+						? ".webp"
+						: mimeType === "image/gif"
+							? ".gif"
+							: ".png";
+			return {
+				data: part.data,
+				mimeType,
+				bytes: Buffer.from(part.data, "base64"),
+				ext,
+			};
+		}
+		return null;
+	}
+
+	private loadImagesFromAttachments(rawAttachments: unknown, slot: SessionSlot): ImageContent[] {
 		if (!Array.isArray(rawAttachments)) return [];
 		const images: ImageContent[] = [];
 		for (const item of rawAttachments) {
 			if (!item || typeof item !== "object") continue;
 			const assetId = asString((item as Record<string, unknown>).asset_id);
 			const rec = this.attachments.get(assetId);
-			if (!rec || rec.info.kind !== "image") continue;
-			if (!fs.existsSync(rec.filePath)) continue;
-			const data = fs.readFileSync(rec.filePath).toString("base64");
-			images.push({
-				type: "image",
-				data,
-				mimeType: rec.info.mime_type || "image/png",
-			});
+			if (rec && rec.info.kind === "image" && fs.existsSync(rec.filePath)) {
+				const data = fs.readFileSync(rec.filePath).toString("base64");
+				images.push({
+					type: "image",
+					data,
+					mimeType: rec.info.mime_type || "image/png",
+				});
+				continue;
+			}
+			const hist = this.extractHistoricalImage(assetId, slot);
+			if (hist) {
+				images.push({
+					type: "image",
+					data: hist.data,
+					mimeType: hist.mimeType,
+				});
+			}
 		}
 		return images;
 	}
@@ -1597,8 +1725,9 @@ export class PiRouter {
 			return s;
 		});
 
-		const images = this.loadImagesFromAttachments(params.attachments);
+		const images = this.loadImagesFromAttachments(params.attachments, slot);
 		const runId = `run-${++this.runSeq}`;
+		const userItemId = asString(params.userItemId);
 		slot.runId = runId;
 		slot.runStartedAt = Date.now();
 		slot.aborted = false;
@@ -1614,10 +1743,14 @@ export class PiRouter {
 			.prompt(text, {
 				images: images.length > 0 ? images : undefined,
 				expandPromptTemplates: true,
+				preflightResult: (disposition) => {
+					if (disposition === "started" && slot.runId === runId) slot.userItemId = userItemId;
+				},
 			})
 			.catch((err) => {
 				const failedRunId = slot.runId || runId;
 				slot.runId = "";
+				slot.userItemId = undefined;
 				this.emitEvent({
 					event: "run_error",
 					clientKey: slot.clientKey,
@@ -1644,7 +1777,7 @@ export class PiRouter {
 		if (!text) throw new Error("队列消息不能为空");
 		const mode = asString(params.mode) === "followUp" ? "followUp" : "steer";
 		const slot = await this.ensureSlot(clientKey, workspace, sessionId || undefined);
-		const images = this.loadImagesFromAttachments(params.attachments);
+		const images = this.loadImagesFromAttachments(params.attachments, slot);
 		if (mode === "followUp") {
 			await slot.session.followUp(text, images.length > 0 ? images : undefined);
 		} else {
@@ -2078,10 +2211,16 @@ export class PiRouter {
 		return added;
 	}
 
-	private cmdAttachmentPath(assetId: string): { path: string } {
+	private cmdAttachmentPath(clientKey: string, sessionId: string, assetId: string): { path: string } {
 		const rec = this.attachments.get(assetId);
-		if (!rec) throw new Error(`附件不存在：${assetId}`);
-		return { path: rec.filePath };
+		if (rec) return { path: rec.filePath };
+		const slot = this.findSlot(clientKey, sessionId);
+		const hist = sessionId && slot?.session.sessionId !== sessionId ? null : this.extractHistoricalImage(assetId, slot);
+		if (hist) {
+			const hash = crypto.createHash("sha256").update(hist.bytes).digest("hex");
+			return { path: this.ensureManagedAttachmentCopy(hash, hist.ext, hist.bytes) };
+		}
+		throw new Error(`附件不存在：${assetId}`);
 	}
 }
 

@@ -274,6 +274,18 @@ func (d *desktop) openAttachment(file model.Attachment) {
 }
 
 func (d *desktop) attachmentChips(c *ui.Context, p palette, files []model.Attachment, editable bool) {
+	if editable {
+		v := d.current()
+		d.attachmentChipsList(c, p, &v.Attachments, true)
+		return
+	}
+	d.attachmentChipsList(c, p, &files, false)
+}
+
+func (d *desktop) attachmentChipsList(c *ui.Context, p palette, files *[]model.Attachment, editable bool) {
+	if files == nil || len(*files) == 0 {
+		return
+	}
 	row := ui.Row(c).FillWidth().Wrap().Gap(8)
 	if !editable {
 		row.MaxWidthPercent(85).Justify(ui.End)
@@ -282,8 +294,9 @@ func (d *desktop) attachmentChips(c *ui.Context, p palette, files []model.Attach
 	if p.Dark {
 		outlineColor = ui.RGBA(255, 255, 255, 0.12)
 	}
+	removeID := ""
 	row.Children(func() {
-		for _, file := range files {
+		for _, file := range *files {
 			file := file
 			if file.Kind == "image" {
 				entry := d.ensureAttachmentThumb(file)
@@ -313,8 +326,7 @@ func (d *desktop) attachmentChips(c *ui.Context, p palette, files []model.Attach
 							icon(c, "X", 10, ui.Hex("#ffffff"))
 						})
 						if rm.Clicked() {
-							v := d.current()
-							v.Attachments = slices.DeleteFunc(v.Attachments, func(item model.Attachment) bool { return item.AssetID == file.AssetID })
+							removeID = file.AssetID
 						}
 					}
 				})
@@ -340,10 +352,12 @@ func (d *desktop) attachmentChips(c *ui.Context, p palette, files []model.Attach
 					d.openAttachment(file)
 				}
 				if editable && iconButton(c, p, "X", tr("移除附件 ")+file.Name).Size(24, 24).Clicked() {
-					v := d.current()
-					v.Attachments = slices.DeleteFunc(v.Attachments, func(item model.Attachment) bool { return item.AssetID == file.AssetID })
+					removeID = file.AssetID
 				}
 			})
 		}
 	})
+	if removeID != "" {
+		*files = slices.DeleteFunc(*files, func(item model.Attachment) bool { return item.AssetID == removeID })
+	}
 }

@@ -40,15 +40,32 @@ func settingsRow(c *ui.Context, p palette, label, description string, fn func())
 	settingsRowLead(c, p, nil, label, description, fn)
 }
 
+func drawSettingsDivider(e ui.Element, p palette) {
+	e.Draw(func(painter *ui.Painter, r ui.Rect) {
+		painter.Fill(ui.Rect{X: r.X, Y: r.Y - 6.5, W: r.W, H: 1}, p.BorderSubtle, 0)
+	})
+}
+
+// groupedBlock adds a flat section item separated by a hairline after the first item,
+// avoiding nested cards inside settings groups.
+func groupedBlock(c *ui.Context, p palette, gap float32, fn func()) ui.Element {
+	divided := settingsRows > 0
+	settingsRows++
+	col := ui.Column(c).FillWidth().Padding(2, 0).Gap(gap)
+	if divided {
+		drawSettingsDivider(col, p)
+	}
+	col.Children(fn)
+	return col
+}
+
 // settingsRowLead is a row that begins with lead, an avatar or an icon.
 func settingsRowLead(c *ui.Context, p palette, lead func(), label, description string, fn func()) {
 	divided := settingsRows > 0
 	settingsRows++
 	row := ui.Row(c).FillWidth().MinHeight(40).Padding(2, 0).Gap(16)
 	if divided {
-		row.Draw(func(painter *ui.Painter, r ui.Rect) {
-			painter.Fill(ui.Rect{X: r.X, Y: r.Y - 6.5, W: r.W, H: 1}, p.BorderSubtle, 0)
-		})
+		drawSettingsDivider(row, p)
 	}
 	row.Children(func() {
 		if lead != nil {

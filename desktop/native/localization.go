@@ -547,9 +547,7 @@ Agent 运行的终端命令会显示在这里。|Terminal commands run by the ag
 对话记录|Conversation history
 回到最新|Back to latest
 复制消息|Copy message
-编辑并重新发送|Edit and resend
 复制回复|Copy response
-重新生成|Regenerate
 已完成|Completed
 已停止|Stopped
 已结束|Finished
@@ -942,4 +940,14 @@ Agent bridge 不可用|Agent bridge unavailable
 筛选文件…|Filter files…
 已更改的文件|Changed files
 没有匹配的文件|No matching files
+编辑提示词|Edit prompt
+修改提示词…|Edit prompt…
+发送时将回退上下文至此处|Context rewinds here on send
+当前会话正在运行，结束后才能编辑|Cannot edit while a response is running
+请输入消息内容或保留至少一个附件|Enter a prompt or keep at least one attachment
+当前消息暂不支持上下文回退|This message does not support rewinding context yet
+展开或收起运行过程|Toggle execution steps
+展开或收起思考内容|Toggle detailed thoughts
+回复预留|Response reserve
+剩余额度|Remaining
 `

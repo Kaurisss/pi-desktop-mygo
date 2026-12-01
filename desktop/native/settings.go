@@ -70,6 +70,9 @@ func (d *desktop) settingsView(c *ui.Context, p palette) {
 				if s.Error != "" {
 					ui.Text(c, localizeNotice(s.Error)).Margin(0, 0, 12, 0).Padding(10, 14).Radius(10).Background(p.DangerSoft).FontSize(p.font(fontSmall))
 				}
+				if s.Status != "" {
+					ui.Text(c, s.Status).Margin(0, 0, 12, 0).Padding(10, 14).Radius(10).Background(p.SuccessSoft).FontSize(p.font(fontSmall)).TextColor(p.Success)
+				}
 				if d.current().Busy {
 					ui.Text(c, tr("模型与思考强度在下一次请求生效。")).Margin(0, 0, 12, 0).Padding(10, 14).Radius(10).Background(p.WarningSoft).FontSize(p.font(fontSmall))
 				}
@@ -141,6 +144,7 @@ func (d *desktop) settingsNav(c *ui.Context, p palette, s *settingsState) {
 				if b.Clicked() {
 					s.Tab = tab.ID
 					s.Error = ""
+					s.Status = ""
 				}
 			}
 			if visible == 0 {

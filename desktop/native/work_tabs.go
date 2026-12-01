@@ -661,6 +661,7 @@ func (d *desktop) ensureSideChat(tab *workTab) *conversation {
 	chat.ParentKey = parentKey
 	if mainConv != nil {
 		chat.State.ContextTokens = mainConv.State.ContextTokens
+		chat.State.ReserveTokens = mainConv.State.ReserveTokens
 		if len(mainConv.State.Breakdown) > 0 {
 			chat.State.Breakdown = map[string]int{}
 			for k, v := range mainConv.State.Breakdown {
@@ -679,6 +680,7 @@ func (d *desktop) resetSideChat(chat *conversation) {
 		return
 	}
 	chat.Items = nil
+	chat.clearEditing()
 	chat.History = nil
 	chat.HistoryCount = 0
 	chat.Error = ""
@@ -785,11 +787,7 @@ func (d *desktop) workSideChatView(c *ui.Context, p palette, tab *workTab) {
 			ui.List(c, &chat.List, len(chat.Rows), func(i int) {
 				row := chat.Rows[i]
 				ui.Column(c).FillWidth().Padding(0, 14).Children(func() {
-					if row.Tools != nil {
-						d.toolGroup(c, p, row)
-					} else {
-						d.message(c, p, row.Item, i == len(chat.Rows)-1)
-					}
+					d.feedRow(c, p, row, i == len(chat.Rows)-1)
 				})
 			}).Fill().Gap(12).Padding(12, 0, 12, 0).Label(tr("临时聊天记录"))
 		})

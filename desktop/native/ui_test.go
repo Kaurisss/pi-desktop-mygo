@@ -214,8 +214,12 @@ func TestReasoningStreamDisplayCompletionCancellationAndIsolation(t *testing.T) 
 		r.d.handleEvent(bridge.Event{Event: "reasoning_delta", ClientKey: v.Key, SessionID: "audit", Text: text})
 	}
 	r.ui.Frame()
-	if !r.ui.HasText("核对输入。选择方案。") || !r.ui.HasText("正在思考…") || len(v.Items) != 1 {
-		t.Fatal("reasoning did not stream into its own card")
+	if !r.ui.HasText("正在思考…") || r.ui.HasText("核对输入。选择方案。") || len(v.Items) != 1 || v.Items[0].Text != "核对输入。选择方案。" {
+		t.Fatal("reasoning did not stream collapsed into its own card")
+	}
+	click(t, r.ui, "思考过程")
+	if !r.ui.HasText("核对输入。选择方案。") {
+		t.Fatal("streaming reasoning cannot be expanded")
 	}
 	reasoning := v.reasoning
 	r.d.handleEvent(bridge.Event{Event: "text_delta", ClientKey: v.Key, SessionID: "audit", Text: "最终回答"})
@@ -223,6 +227,13 @@ func TestReasoningStreamDisplayCompletionCancellationAndIsolation(t *testing.T) 
 	r.ui.Frame()
 	if reasoning.Pending || v.reasoning != nil || len(v.Items) != 2 || v.Items[1].Text != "最终回答" {
 		t.Fatal("reasoning was duplicated or merged into the answer")
+	}
+	if !r.ui.HasText("核对输入。选择方案。") {
+		t.Fatal("expanded reasoning collapsed unexpectedly on completion")
+	}
+	click(t, r.ui, "思考过程")
+	if r.ui.HasText("核对输入。选择方案。") {
+		t.Fatal("completed reasoning cannot be collapsed")
 	}
 	click(t, r.ui, "思考过程")
 	if !r.ui.HasText("核对输入。选择方案。") {

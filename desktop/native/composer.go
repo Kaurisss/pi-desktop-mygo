@@ -478,7 +478,7 @@ func (d *desktop) composer(c *ui.Context, p palette, home bool) {
 					}
 					d.modelMenu(c, p, compact)
 					stopping := v.Busy && strings.TrimSpace(v.Draft) == "" && len(v.Attachments) == 0
-					ready := stopping || ((strings.TrimSpace(v.Draft) != "" || len(v.Attachments) > 0) && (v.Workspace != "" || strings.HasPrefix(v.Draft, "/")) && !v.Loading && !v.Uploading && d.attachmentProblem(v, v.Attachments) == "")
+					ready := stopping || ((strings.TrimSpace(v.Draft) != "" || len(v.Attachments) > 0) && (v.Workspace != "" || strings.HasPrefix(v.Draft, "/")) && !v.Loading && !v.Uploading && !v.EditingSubmitting && d.attachmentProblem(v, v.Attachments) == "")
 					name, label := "ArrowUp", tr("发送任务")
 					if v.Busy {
 						name, label = "ListPlus", tr("加入队列")
@@ -985,6 +985,27 @@ func (d *desktop) permissionMenu(c *ui.Context, p palette, home bool) {
 	})
 }
 
+func drawDiagonalStripes(painter *ui.Painter, r ui.Rect, radius float32, bg, stripe ui.Color) {
+	painter.Fill(r, bg, radius)
+	if r.W <= 0 || r.H <= 0 {
+		return
+	}
+	painter.Clip(r, radius, func() {
+		var path ui.Path
+		const stripeW, step float32 = 2.2, 5.0
+		y0, y1 := r.Y+r.H+1, r.Y-1
+		span := r.H + 2
+		for x := r.X - span; x < r.X+r.W+stripeW; x += step {
+			path.MoveTo(x, y0)
+			path.LineTo(x+stripeW, y0)
+			path.LineTo(x+span+stripeW, y1)
+			path.LineTo(x+span, y1)
+			path.Close()
+		}
+		painter.FillPath(&path, stripe)
+	})
+}
+
 func (d *desktop) contextMeter(c *ui.Context, p palette, home bool) {
 	v := d.current()
 	percent := 0
@@ -1028,77 +1049,134 @@ func (d *desktop) contextMeter(c *ui.Context, p palette, home bool) {
 		}
 	}
 	ui.PopoverBase(c, chip, ctxOpen, func(panel ui.Element) {
-		available := composerPopover(c, panel, chip, 320, home)
-		popoverMaterial(panel.Padding(16), p)
-		ui.Scroll(c).FillWidth().MaxHeight(available - 28).Children(func() {
-			ui.Row(c).Children(func() {
-				ui.Text(c, tr("上下文窗口")).FontSize(p.font(fontSmall)).Grow(1)
-				ui.Text(c, fmt.Sprintf("%s / %s", number(v.State.ContextTokens), number(v.State.ContextWindow))).Font(monoFont).FontSize(p.font(fontSmall)).Bold()
+		available := composerPopover(c, panel, chip, 316, home)
+		popoverMaterial(panel.Padding(14, 16), p)
+		ui.Scroll(c).FillWidth().MaxHeight(available - 20).Children(func() {
+			window := max(1, v.State.ContextWindow)
+			exactPct := min(100, float64(v.State.ContextTokens)/float64(window)*100)
+			ui.Row(c).FillWidth().AlignItems(ui.End).Children(func() {
+				ui.Row(c).Grow(1).Gap(5).AlignItems(ui.End).Children(func() {
+					ui.Text(c, number(v.State.ContextTokens)).Font(sansFont).FontSize(p.font(18)).FontWeight(700).LineHeight(1.05).TextColor(p.Text)
+					ui.Text(c, fmt.Sprintf("/ %s tokens", number(v.State.ContextWindow))).Font(sansFont).FontSize(p.font(fontSmall)).TextColor(p.Text3).Padding(0, 0, 1, 0)
+				})
+				ui.Text(c, fmt.Sprintf("%.1f%%", exactPct)).Font(sansFont).FontSize(p.font(fontBody)).FontWeight(500).TextColor(p.Text2).Padding(0, 0, 1, 0)
 			})
+
+			sysColor, msgColor, toolColor := ui.Hex("#8b5cf6"), ui.Hex("#3b82f6"), ui.Hex("#d97706")
+			trackBg, stripeBg, stripeLine := ui.Hex("#e4e4e7"), ui.Hex("#d4d4d8"), ui.Hex("#a1a1aa")
+			if p.Dark {
+				sysColor, msgColor, toolColor = ui.Hex("#a78bfa"), ui.Hex("#529cf8"), ui.Hex("#deb352")
+				trackBg, stripeBg, stripeLine = ui.Hex("#2f3136"), ui.Hex("#3a3c42"), ui.Hex("#565961")
+			}
 			parts := []struct {
 				Key, Label string
 				Color      ui.Color
-			}{{"system", tr("系统提示词"), p.Text3}, {"tools", tr("工具定义"), p.Text4}, {"messages", tr("对话消息"), p.Accent}}
-			ui.Row(c).Height(6).Margin(10, 0, 12, 0).Gap(2).Radius(99).Clip().Background(p.Active).Children(func() {
+			}{
+				{"system", tr("系统提示词"), sysColor},
+				{"messages", tr("对话消息"), msgColor},
+				{"tools", tr("工具定义"), toolColor},
+			}
+			reserve := max(0, min(v.State.ContextWindow-v.State.ContextTokens, v.State.ReserveTokens))
+			remaining := max(0, v.State.ContextWindow-v.State.ContextTokens-reserve)
+
+			// Seamless multi-color segmented progress bar with diagonal reserve hatching.
+			ui.Row(c).FillWidth().Height(10).Margin(9, 0, 10, 0).Gap(0).Radius(5).Clip().Background(trackBg).
+				Role(ui.RoleProgress).Label(tr("上下文窗口")).Value(fmt.Sprintf("%.1f%%", exactPct)).Children(func() {
 				for _, part := range parts {
-					ui.Box(c).WidthPercent(min(100, 100*float32(v.State.Breakdown[part.Key])/float32(max(1, v.State.ContextWindow)))).FillHeight().Background(part.Color)
+					val := v.State.Breakdown[part.Key]
+					if val <= 0 {
+						continue
+					}
+					pct := min(100, 100*float32(val)/float32(window))
+					ui.Box(c).WidthPercent(pct).MinWidth(3).FillHeight().Background(part.Color)
+				}
+				if reserve > 0 {
+					resPct := min(100, 100*float32(reserve)/float32(window))
+					ui.Box(c).WidthPercent(resPct).MinWidth(4).FillHeight().Draw(func(painter *ui.Painter, r ui.Rect) {
+						drawDiagonalStripes(painter, r, 0, stripeBg, stripeLine)
+					})
 				}
 			})
+
 			for _, entry := range parts {
-				ui.Row(c).Height(23).Gap(8).Children(func() {
-					ui.Box(c).Size(7, 7).Radius(2).Background(entry.Color)
-					muted(c, p, entry.Label).Grow(1).FontSize(p.font(fontCaption))
-					ui.Text(c, number(v.State.Breakdown[entry.Key])).Font(monoFont).FontSize(p.font(fontCaption))
+				ui.Row(c).FillWidth().Height(20).Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).Size(8, 8).Shrink(0).Radius(99).Background(entry.Color)
+					ui.Text(c, entry.Label).Grow(1).FontSize(p.font(fontSmall)).TextColor(p.Text2)
+					ui.Text(c, number(v.State.Breakdown[entry.Key])).Font(monoFont).FontSize(p.font(fontSmall)).TextColor(p.Text)
 				})
 			}
+
+			ui.Box(c).FillWidth().Height(1).Margin(6, 0, 6, 0).Background(p.BorderSubtle)
+
+			if reserve > 0 {
+				ui.Row(c).FillWidth().Height(20).Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).Size(8, 8).Shrink(0).Draw(func(painter *ui.Painter, r ui.Rect) {
+						drawDiagonalStripes(painter, r, 2, stripeBg, stripeLine)
+					})
+					ui.Text(c, tr("回复预留")).Grow(1).FontSize(p.font(fontSmall)).TextColor(p.Text3)
+					ui.Text(c, number(reserve)).Font(monoFont).FontSize(p.font(fontSmall)).TextColor(p.Text2)
+				})
+			}
+			ui.Row(c).FillWidth().Height(20).Gap(10).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Size(8, 8).Shrink(0).Radius(2).Background(trackBg)
+				ui.Text(c, tr("剩余额度")).Grow(1).FontSize(p.font(fontSmall)).TextColor(p.Text3)
+				ui.Text(c, number(remaining)).Font(monoFont).FontSize(p.font(fontSmall)).TextColor(p.Text2)
+			})
+
 			usage := v.State.Usage
 			known := usage != nil && usage.Available
-			if usage != nil {
-				value := tr("未报告")
-				if known {
-					value = fmt.Sprintf("↑ %s　↓ %s", number(usage.Input), number(usage.Output))
-				}
-				ui.Row(c).Margin(10, 0, 0, 0).Children(func() {
-					muted(c, p, tr("本会话累计")).Grow(1)
-					ui.Text(c, value).Font(monoFont).FontSize(p.font(fontSmall)).FontWeight(550)
-				})
-			}
-			metrics := []struct{ Label, Value string }{{tr("缓存命中率"), tr("未报告")}, {tr("最近生成 TPS"), tr("未记录")}, {tr("缓存读取 / 写入"), tr("未报告")}, {tr("平均生成 TPS"), tr("未记录")}, {tr("请求整体速度"), tr("未记录")}}
+			stats := v.State.Statistics
+			type contextMetric struct{ Label, Value string }
+			var metrics []contextMetric
 			if known {
 				if usage.Input > 0 {
-					metrics[0].Value = fmt.Sprintf("%.1f%%", min(100, float64(usage.CacheRead)/float64(usage.Input)*100))
+					metrics = append(metrics, contextMetric{tr("缓存命中率"), fmt.Sprintf("%.1f%%", min(100, float64(usage.CacheRead)/float64(usage.Input)*100))})
 				}
-				metrics[2].Value = number(usage.CacheRead) + " / " + number(usage.CacheWrite)
+				if usage.CacheRead > 0 || usage.CacheWrite > 0 {
+					metrics = append(metrics, contextMetric{tr("缓存读取 / 写入"), number(usage.CacheRead) + " / " + number(usage.CacheWrite)})
+				}
 			}
-			if stats := v.State.Statistics; stats != nil {
+			if stats != nil {
 				if stats.LastTPS != nil {
-					metrics[1].Value = fmt.Sprintf("%.1f tok/s", *stats.LastTPS)
+					metrics = append(metrics, contextMetric{tr("最近生成 TPS"), fmt.Sprintf("%.1f tok/s", *stats.LastTPS)})
 				}
 				if stats.TPS != nil {
-					metrics[3].Value = fmt.Sprintf("%.1f tok/s", *stats.TPS)
+					metrics = append(metrics, contextMetric{tr("平均生成 TPS"), fmt.Sprintf("%.1f tok/s", *stats.TPS)})
 				}
 				if stats.RequestTPS != nil {
-					metrics[4].Value = fmt.Sprintf("%.1f tok/s", *stats.RequestTPS)
+					metrics = append(metrics, contextMetric{tr("请求整体速度"), fmt.Sprintf("%.1f tok/s", *stats.RequestTPS)})
 				}
 				if len(stats.Samples) > 0 {
-					last := stats.Samples[len(stats.Samples)-1]
-					if last.FirstTokenSeconds != nil {
-						metrics = append(metrics, struct{ Label, Value string }{tr("最近首字等待"), fmt.Sprintf(tr("%.2f 秒"), *last.FirstTokenSeconds)})
+					if wait := stats.Samples[len(stats.Samples)-1].FirstTokenSeconds; wait != nil {
+						metrics = append(metrics, contextMetric{tr("最近首字等待"), fmt.Sprintf(tr("%.2f 秒"), *wait)})
 					}
 				}
 				if stats.Cost != nil {
-					metrics = append(metrics, struct{ Label, Value string }{tr("估算费用"), formatUSD(*stats.Cost)})
+					metrics = append(metrics, contextMetric{tr("估算费用"), formatUSD(*stats.Cost)})
 				}
 			}
-			for pair := 0; pair*2 < len(metrics); pair++ {
-				ui.Row(c).Margin(12, 0, 0, 0).Gap(12).Children(func() {
-					for _, metric := range metrics[pair*2 : min(len(metrics), pair*2+2)] {
-						ui.Column(c).Grow(1).Basis(0).Gap(3).Children(func() {
-							muted(c, p, metric.Label).FontSize(p.font(fontCaption))
-							ui.Text(c, metric.Value).Font(monoFont).FontSize(p.font(fontSmall)).FontWeight(550)
-						})
-					}
-				})
+			if known || len(metrics) > 0 {
+				ui.Box(c).FillWidth().Height(1).Margin(6, 0, 6, 0).Background(p.BorderSubtle)
+				if known {
+					ui.Row(c).FillWidth().Height(18).AlignItems(ui.Center).Children(func() {
+						muted(c, p, tr("本会话累计")).Grow(1).FontSize(p.font(fontCaption))
+						ui.Text(c, fmt.Sprintf("↑ %s　↓ %s", number(usage.Input), number(usage.Output))).Font(monoFont).FontSize(p.font(fontCaption)).TextColor(p.Text2)
+					})
+				}
+				for pair := 0; pair*2 < len(metrics); pair++ {
+					slice := metrics[pair*2 : min(len(metrics), pair*2+2)]
+					ui.Row(c).FillWidth().Margin(4, 0, 0, 0).Gap(10).Children(func() {
+						for _, metric := range slice {
+							ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
+								muted(c, p, metric.Label).FontSize(p.font(fontMicro)).SingleLine().Shrink(1)
+								ui.Text(c, metric.Value).Font(monoFont).FontSize(p.font(fontCaption)).FontWeight(550).TextColor(p.Text)
+							})
+						}
+						if len(slice) == 1 {
+							ui.Box(c).Grow(1).Basis(0)
+						}
+					})
+				}
 			}
 			if percent >= 40 && button(c, p, tr("立即压缩上下文"), "Layers", false).FillWidth().Margin(8, 0, 0, 0).Disabled(v.SessionID == "" || v.Busy).Clicked() {
 				d.contextOpen = false
@@ -1123,15 +1201,6 @@ func (d *desktop) insertMention(path string) {
 	v.Draft += "@" + path + " "
 	d.workMaximized = false
 	d.focusPrompt = true
-}
-func (d *desktop) promptRetry() {
-	v := d.current()
-	for i := len(v.Items) - 1; i >= 0; i-- {
-		if v.Items[i].Kind == "user" {
-			d.sendAttached(v.Items[i].Text, v, v.Items[i].Attachments)
-			return
-		}
-	}
 }
 func (d *desktop) pendingApproval() *model.FeedItem {
 	for _, item := range d.current().Items {

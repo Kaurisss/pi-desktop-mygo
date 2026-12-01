@@ -842,3 +842,282 @@ type fakeRequester func(context.Context, string, any, any) error
 func (f fakeRequester) Request(ctx context.Context, method string, params any, target any) error {
 	return f(ctx, method, params, target)
 }
+
+func TestPiSidecarNavigateTreeEditAndResend(t *testing.T) {
+	root := projectRoot()
+	agentDir := t.TempDir()
+	ws := t.TempDir()
+
+	// Seed two histories with the same entry IDs and different image bytes.
+	sessDir := filepath.Join(agentDir, "sessions", "test-ws-nav")
+	if err := os.MkdirAll(sessDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	encodeSolidPNG := func(col color.RGBA) []byte {
+		img := image.NewRGBA(image.Rect(0, 0, 1, 1))
+		img.SetRGBA(0, 0, col)
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	purpleBytes := encodeSolidPNG(color.RGBA{R: 160, B: 220, A: 255})
+	purpleB64 := base64.StdEncoding.EncodeToString(purpleBytes)
+	histSessionID := "hist-img-session-1"
+	histFile := filepath.Join(sessDir, "2026-11-30T00-00-00-000Z_"+histSessionID+".jsonl")
+	hHeader, _ := json.Marshal(map[string]any{
+		"type":      "session",
+		"version":   3,
+		"id":        histSessionID,
+		"timestamp": "2026-11-30T00:00:00.000Z",
+		"cwd":       ws,
+	})
+	hUser, _ := json.Marshal(map[string]any{
+		"type":      "message",
+		"id":        "hist-u1",
+		"parentId":  nil,
+		"timestamp": "2026-11-30T00:00:01.000Z",
+		"message": map[string]any{
+			"role": "user",
+			"content": []any{
+				map[string]any{"type": "text", "text": "describe attached color"},
+				map[string]any{"type": "image", "data": purpleB64, "mimeType": "image/png"},
+			},
+		},
+	})
+	hAsst, _ := json.Marshal(map[string]any{
+		"type":      "message",
+		"id":        "hist-a1",
+		"parentId":  "hist-u1",
+		"timestamp": "2026-11-30T00:00:02.000Z",
+		"message": map[string]any{
+			"role":       "assistant",
+			"content":    []any{map[string]any{"type": "text", "text": "old hist reply"}},
+			"api":        "openai-completions",
+			"provider":   "offline-test",
+			"model":      "model-a",
+			"stopReason": "stop",
+			"usage": map[string]any{
+				"input":       10,
+				"output":      5,
+				"cacheRead":   0,
+				"cacheWrite":  0,
+				"totalTokens": 15,
+				"cost":        map[string]any{"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0},
+			},
+			"timestamp": 1732924802000,
+		},
+	})
+	histContent := append(append(hHeader, '\n'), append(hUser, '\n')...)
+	histContent = append(histContent, append(hAsst, '\n')...)
+	if err := os.WriteFile(histFile, histContent, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	histSession2 := "hist-img-session-2"
+	blueBytes := encodeSolidPNG(color.RGBA{B: 255, A: 255})
+	blueB64 := base64.StdEncoding.EncodeToString(blueBytes)
+	secondHistory := strings.NewReplacer(histSessionID, histSession2, purpleB64, blueB64).Replace(string(histContent))
+	if err := os.WriteFile(filepath.Join(sessDir, "2026-11-30T00-00-00-000Z_"+histSession2+".jsonl"), []byte(secondHistory), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	stubBodies := make(chan string, 16)
+	replySeq := 0
+	stubLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		select {
+		case stubBodies <- string(body):
+		default:
+		}
+		replySeq++
+		w.Header().Set("Content-Type", "text/event-stream")
+		replyText := fmt.Sprintf("stub reply #%d", replySeq)
+		chunk1, _ := json.Marshal(map[string]any{
+			"id":      fmt.Sprintf("chatcmpl-%d", replySeq),
+			"object":  "chat.completion.chunk",
+			"created": 1732924800,
+			"model":   "model-a",
+			"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"role": "assistant", "content": replyText}, "finish_reason": nil}},
+		})
+		chunk2, _ := json.Marshal(map[string]any{
+			"id":      fmt.Sprintf("chatcmpl-%d", replySeq),
+			"object":  "chat.completion.chunk",
+			"created": 1732924800,
+			"model":   "model-a",
+			"choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}},
+		})
+		_, _ = fmt.Fprintf(w, "data: %s\n\ndata: %s\n\ndata: [DONE]\n\n", chunk1, chunk2)
+	}))
+	defer stubLLM.Close()
+
+	modelsJSON, _ := json.Marshal(map[string]any{
+		"providers": map[string]any{
+			"offline-test": map[string]any{
+				"name":    "Offline Test",
+				"baseUrl": stubLLM.URL + "/v1",
+				"apiKey":  "offline-test-key",
+				"api":     "openai-completions",
+				"models": []map[string]any{
+					{"id": "model-a", "name": "Offline Model A", "input": []string{"text", "image"}},
+				},
+			},
+		},
+	})
+	if err := os.WriteFile(filepath.Join(agentDir, "models.json"), modelsJSON, 0644); err != nil {
+		t.Fatal(err)
+	}
+	settingsJSON, _ := json.Marshal(map[string]any{
+		"defaultProvider": "offline-test",
+		"defaultModel":    "model-a",
+	})
+	if err := os.WriteFile(filepath.Join(agentDir, "settings.json"), settingsJSON, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
+	events := make(chan bridge.Event, 16)
+	cmd := bridge.Launch(root, filepath.Join(root, "desktop", "native", "resources"), t.TempDir())
+	client, err := bridge.Start(cmd, func(ev bridge.Event) {
+		switch ev.Event {
+		case "agent_event":
+			var item model.Event
+			if json.Unmarshal(ev.Item, &item) == nil && item.Type == "user_entry" {
+				events <- ev
+			}
+		case "run_done", "run_error":
+			events <- ev
+		}
+	})
+	if err != nil {
+		t.Fatalf("failed to start pi sidecar: %v", err)
+	}
+	defer func() { _ = client.Close() }()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	sendAndWait := func(clientKey, sid, text string, atts []model.Attachment) (string, string) {
+		t.Helper()
+		var res struct {
+			RunID string `json:"runId"`
+		}
+		itemID := "item-" + text
+		params := map[string]any{
+			"clientKey": clientKey, "workspace": ws, "sessionId": sid,
+			"text": text, "model": "offline-test/model-a", "userItemId": itemID, "attachments": atts,
+		}
+		if err := client.Request(ctx, "sendPrompt", params, &res); err != nil {
+			t.Fatalf("sendPrompt(%q) failed: %v", text, err)
+		}
+		var entryID string
+		for {
+			select {
+			case ev := <-events:
+				if ev.ClientKey != clientKey || ev.RunID != res.RunID {
+					t.Fatalf("unexpected event for %q: %+v", text, ev)
+				}
+				switch ev.Event {
+				case "agent_event":
+					var item model.Event
+					if err := json.Unmarshal(ev.Item, &item); err != nil {
+						t.Fatal(err)
+					}
+					if entryID != "" || model.String(item.Data["item_id"]) != itemID {
+						t.Fatalf("unexpected user_entry for %q: %+v", text, item.Data)
+					}
+					entryID = model.String(item.Data["entry_id"])
+				case "run_error":
+					t.Fatalf("sendPrompt(%q) failed in the SDK: %s", text, ev.Error)
+				case "run_done":
+					if entryID == "" {
+						t.Fatalf("missing persisted entry ID for %q", text)
+					}
+					select {
+					case body := <-stubBodies:
+						return entryID, body
+					default:
+						t.Fatalf("missing provider request for %q", text)
+					}
+				}
+			case <-ctx.Done():
+				t.Fatalf("waiting for %q: %v", text, ctx.Err())
+			}
+		}
+	}
+
+	navigate := func(clientKey, sid, entryID string) string {
+		t.Helper()
+		var res struct {
+			Cancelled bool        `json:"cancelled"`
+			State     model.State `json:"state"`
+		}
+		if err := client.Request(ctx, "navigateTree", map[string]any{
+			"clientKey": clientKey, "workspace": ws, "sessionId": sid, "entryId": entryID,
+		}, &res); err != nil || res.Cancelled || res.State.SessionID == "" {
+			t.Fatalf("navigateTree(%q): %+v, %v", entryID, res, err)
+		}
+		return res.State.SessionID
+	}
+
+	firstID, _ := sendAndWait("live-tree", "", "turn one anchor", nil)
+	oldID, _ := sendAndWait("live-tree", "", "turn two stale prompt", nil)
+	if err := client.Request(ctx, "navigateTree", map[string]any{
+		"clientKey": "live-tree", "workspace": ws, "entryId": "missing", "userIndex": 0,
+	}, nil); err == nil {
+		t.Fatal("an unknown entry must not rewind to the requested position")
+	}
+	sid := navigate("live-tree", "", oldID)
+	newID, body := sendAndWait("live-tree", sid, "turn two edited prompt", nil)
+	if firstID == newID || oldID == newID || !strings.Contains(body, "turn one anchor") || !strings.Contains(body, "turn two edited prompt") {
+		t.Fatalf("edit resend failed to preserve the preceding turn and create a new entry: %s", body)
+	}
+	if strings.Contains(body, "turn two stale prompt") || strings.Contains(body, "stub reply #2") {
+		t.Fatalf("edit resend kept the replaced turn: %s", body)
+	}
+
+	historyImage := func(clientKey, sessionID string) model.Attachment {
+		t.Helper()
+		var detail model.Detail
+		if err := client.Request(ctx, "getSession", map[string]any{
+			"clientKey": clientKey, "workspace": ws, "sessionId": sessionID,
+		}, &detail); err != nil {
+			t.Fatalf("getSession: %v", err)
+		}
+		items := model.History(detail)
+		if len(items) == 0 || items[0].EntryID != "hist-u1" || len(items[0].Attachments) != 1 {
+			t.Fatalf("expected the same historical entry with one image in %s", sessionID)
+		}
+		return items[0].Attachments[0]
+	}
+	checkPreview := func(clientKey, sessionID string, file model.Attachment, want []byte) {
+		t.Helper()
+		var result struct{ Path string }
+		if err := client.Request(ctx, "attachmentPath", map[string]any{
+			"clientKey": clientKey, "sessionId": sessionID, "assetId": file.AssetID,
+		}, &result); err != nil {
+			t.Fatalf("attachmentPath: %v", err)
+		}
+		if raw, err := os.ReadFile(result.Path); err != nil || !bytes.Equal(raw, want) {
+			t.Fatalf("preview for %s returned the wrong image: %v", sessionID, err)
+		}
+	}
+	firstImage := historyImage("hist-tree-1", histSessionID)
+	checkPreview("hist-tree-1", histSessionID, firstImage, purpleBytes)
+	secondImage := historyImage("hist-tree-2", histSession2)
+	checkPreview("hist-tree-2", histSession2, secondImage, blueBytes)
+	if err := client.Request(ctx, "attachmentPath", map[string]any{
+		"clientKey": "hist-tree-2", "sessionId": histSession2, "assetId": firstImage.AssetID,
+	}, nil); err == nil {
+		t.Fatal("attachmentPath allowed a different session's image")
+	}
+	navigate("hist-tree-2", histSession2, "hist-u1")
+	_, body = sendAndWait("hist-tree-2", histSession2, "describe edited historical color", []model.Attachment{secondImage})
+	if !strings.Contains(body, "describe edited historical color") || !strings.Contains(body, blueB64) || strings.Contains(body, purpleB64) {
+		t.Fatal("historical edit resend should include only the selected session's image")
+	}
+	if strings.Contains(body, "old hist reply") || strings.Contains(body, "describe attached color") {
+		t.Fatalf("historical edit resend still contained rewound messages: %s", body)
+	}
+}

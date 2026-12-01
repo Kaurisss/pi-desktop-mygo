@@ -3,6 +3,7 @@ package model
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -210,7 +211,7 @@ func History(detail Detail) []*FeedItem {
 			}
 		}
 		if len(attachments) > 0 {
-			items = append(items, &FeedItem{ID: fmt.Sprintf("%d-media", detail.MessageOffset+i), Kind: "user", Attachments: attachments})
+			items = append(items, &FeedItem{ID: fmt.Sprintf("%d-media", detail.MessageOffset+i), EntryID: message.EntryID, Kind: "user", Attachments: attachments})
 		}
 	}
 	for _, event := range detail.Events {
@@ -223,6 +224,8 @@ type FeedRow struct {
 	ID       string
 	Item     *FeedItem
 	Tools    []*FeedItem
+	Process  []*FeedItem
+	Summary  *FeedItem
 	Position int
 }
 
@@ -246,22 +249,147 @@ func ImageReferences(raw any) []Attachment {
 	return images
 }
 
-func GroupFeed(items []*FeedItem) []FeedRow {
-	rows := make([]FeedRow, 0, len(items))
-	for i, item := range items {
-		rows = AppendFeed(rows, item, i)
+func isTurnBoundary(item *FeedItem) bool {
+	if item == nil {
+		return true
+	}
+	return item.Kind == "user" || item.Kind == "notice" || (item.Kind == "approval" && item.ApprovalID != "")
+}
+
+func isRowTurnBoundary(row FeedRow) bool {
+	return row.Item != nil && isTurnBoundary(row.Item)
+}
+
+func groupSegment(seg []*FeedItem, basePos int) []FeedRow {
+	if len(seg) == 0 {
+		return nil
+	}
+	end := len(seg)
+	for end > 0 && seg[end-1].Kind == "summary" {
+		end--
+	}
+	summaries := seg[end:]
+	body := seg[:end]
+
+	var finalAsst *FeedItem
+	finalPos := -1
+	if len(body) > 0 && body[len(body)-1].Kind == "assistant" {
+		finalAsst = body[len(body)-1]
+		finalPos = basePos + len(body) - 1
+		body = body[:len(body)-1]
+	}
+
+	hasProcess := false
+	onlyTools := len(body) > 0
+	for _, item := range body {
+		if item.Kind != "tool" {
+			onlyTools = false
+		}
+		switch item.Kind {
+		case "tool", "reasoning", "thinking", "approval":
+			hasProcess = true
+		}
+	}
+
+	var rows []FeedRow
+	if len(body) > 0 {
+		switch {
+		case !hasProcess:
+			for i, item := range body {
+				rows = append(rows, FeedRow{ID: item.ID, Item: item, Position: basePos + i})
+			}
+		case len(body) == 1 && body[0].Kind == "thinking" && finalAsst == nil && len(summaries) == 0:
+			rows = append(rows, FeedRow{ID: body[0].ID, Item: body[0], Position: basePos})
+		case onlyTools && len(summaries) == 0:
+			rows = append(rows, FeedRow{ID: body[0].ID, Tools: slices.Clone(body), Position: basePos})
+		default:
+			var summary *FeedItem
+			if len(summaries) > 0 {
+				summary = summaries[len(summaries)-1]
+				summaries = nil
+			}
+			rows = append(rows, FeedRow{ID: body[0].ID, Process: slices.Clone(body), Summary: summary, Position: basePos})
+		}
+	}
+	if finalAsst != nil {
+		rows = append(rows, FeedRow{ID: finalAsst.ID, Item: finalAsst, Position: finalPos})
+	}
+	for i, s := range summaries {
+		rows = append(rows, FeedRow{ID: s.ID, Item: s, Position: basePos + end + i})
 	}
 	return rows
 }
 
-// AppendFeed updates only the tail. Shared by history loading and live events.
+func GroupFeed(items []*FeedItem) []FeedRow {
+	rows := make([]FeedRow, 0, len(items))
+	segStart := 0
+	flush := func(to int) {
+		if segStart < to {
+			rows = append(rows, groupSegment(items[segStart:to], segStart)...)
+		}
+	}
+	for i, item := range items {
+		if isTurnBoundary(item) {
+			flush(i)
+			rows = append(rows, FeedRow{ID: item.ID, Item: item, Position: i})
+			segStart = i + 1
+		}
+	}
+	flush(len(items))
+	return rows
+}
+
+// AppendFeed updates only the trailing segment. Shared by history loading and live events.
 func AppendFeed(rows []FeedRow, item *FeedItem, position int) []FeedRow {
-	if item.Kind != "tool" {
+	if isTurnBoundary(item) {
 		return append(rows, FeedRow{ID: item.ID, Item: item, Position: position})
 	}
-	if len(rows) > 0 && rows[len(rows)-1].Tools != nil {
-		rows[len(rows)-1].Tools = append(rows[len(rows)-1].Tools, item)
-		return rows
+	if len(rows) > 0 && item.Kind == "assistant" {
+		last := rows[len(rows)-1]
+		if last.Item != nil && (isTurnBoundary(last.Item) ||
+			(last.Item.Kind == "assistant" && (len(rows) == 1 || (rows[len(rows)-2].Item != nil && (isTurnBoundary(rows[len(rows)-2].Item) || rows[len(rows)-2].Item.Kind == "assistant"))))) {
+			return append(rows, FeedRow{ID: item.ID, Item: item, Position: position})
+		}
 	}
-	return append(rows, FeedRow{ID: item.ID, Tools: []*FeedItem{item}, Position: position})
+	split := len(rows)
+	for split > 0 && !isRowTurnBoundary(rows[split-1]) {
+		split--
+	}
+	if split == len(rows) {
+		return append(rows, groupSegment([]*FeedItem{item}, position)...)
+	}
+	basePos := rows[split].Position
+	var seg []*FeedItem
+	var pendingSummary *FeedItem
+	for _, row := range rows[split:] {
+		switch {
+		case row.Process != nil:
+			if pendingSummary != nil {
+				seg = append(seg, pendingSummary)
+				pendingSummary = nil
+			}
+			seg = append(seg, row.Process...)
+			pendingSummary = row.Summary
+		case row.Tools != nil:
+			if pendingSummary != nil {
+				seg = append(seg, pendingSummary)
+				pendingSummary = nil
+			}
+			seg = append(seg, row.Tools...)
+		case row.Item != nil:
+			seg = append(seg, row.Item)
+			if row.Item.Kind == "assistant" && pendingSummary != nil {
+				seg = append(seg, pendingSummary)
+				pendingSummary = nil
+			}
+		}
+	}
+	if pendingSummary != nil {
+		seg = append(seg, pendingSummary)
+	}
+	seg = append(seg, item)
+	replaced := groupSegment(seg, basePos)
+	out := make([]FeedRow, split, split+len(replaced))
+	copy(out, rows[:split])
+	return append(out, replaced...)
 }

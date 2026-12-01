@@ -134,6 +134,13 @@ func (f *fixtureClient) Request(_ context.Context, method string, params any, ta
 		result = files
 	case "cancelTurn", "resolveApproval", "clearAlwaysAllow", "respondExtensionUI":
 		result = true
+	case "navigateTree":
+		result = map[string]any{
+			"cancelled":  false,
+			"leafId":     "",
+			"editorText": "",
+			"state":      f.State,
+		}
 	case "renameSession", "pinSession", "deleteSession":
 		id := model.String(p["sessionId"])
 		for i := range f.Sessions {

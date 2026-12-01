@@ -131,27 +131,25 @@ func (d *desktop) piModelSettings(c *ui.Context, p palette, s *settingsState) {
 
 func (d *desktop) piProviderSettings(c *ui.Context, p palette, s *settingsState) {
 	section(c, p, tr("Provider 鉴权（Pi AuthStorage）"), tr("密钥与 OAuth 凭据由 Pi SDK 直接保存在 ~/.pi/agent/auth.json，与 CLI 共享。"), func() {
-		ui.Row(c).FillWidth().Padding(4, 0, 8, 0).Gap(8).Children(func() {
-			ui.Row(c).Grow(1).Height(32).Padding(0, 10).Gap(7).Radius(7).Background(p.Active).Children(func() {
-				icon(c, "Search", 13, p.Text3)
-				ui.TextInput(c, &s.ProviderQuery).Label(tr("搜索 Provider")).Placeholder(tr("搜索 anthropic、openai、google、deepseek…")).Grow(1).Basis(0).MinWidth(0).Height(30).Padding(0).
-					Background(ui.Transparent).Border(0, ui.Transparent).FontSize(p.font(fontSmall))
-			})
-			if button(c, p, tr("刷新"), "RefreshCw", false).Height(32).Disabled(s.Working).Clicked() {
-				s.Working = true
-				s.Error = ""
-				d.reloadPiResources(func(err error) {
-					s.Working = false
-					if err != nil {
-						s.Error = err.Error()
-					}
+		groupedBlock(c, p, 0, func() {
+			ui.Row(c).FillWidth().Padding(2, 0, 4, 0).Gap(8).Children(func() {
+				ui.Row(c).Grow(1).Height(32).Padding(0, 10).Gap(7).Radius(7).Background(p.Active).Children(func() {
+					icon(c, "Search", 13, p.Text3)
+					ui.TextInput(c, &s.ProviderQuery).Label(tr("搜索 Provider")).Placeholder(tr("搜索 anthropic、openai、google、deepseek…")).Grow(1).Basis(0).MinWidth(0).Height(30).Padding(0).
+						Background(ui.Transparent).Border(0, ui.Transparent).FontSize(p.font(fontSmall))
 				})
-			}
+				if button(c, p, tr("刷新"), "RefreshCw", false).Height(32).Disabled(s.Working).Clicked() {
+					s.Working = true
+					s.Error = ""
+					d.reloadPiResources(func(err error) {
+						s.Working = false
+						if err != nil {
+							s.Error = err.Error()
+						}
+					})
+				}
+			})
 		})
-
-		if s.Status != "" {
-			ui.Text(c, s.Status).Margin(0, 0, 8, 0).Padding(8, 12).Radius(8).Background(p.SuccessSoft).FontSize(p.font(fontSmall)).TextColor(p.Success)
-		}
 
 		query := strings.ToLower(strings.TrimSpace(s.ProviderQuery))
 		shown := 0
@@ -165,10 +163,10 @@ func (d *desktop) piProviderSettings(c *ui.Context, p palette, s *settingsState)
 			shown++
 			prov := prov
 			editing := s.EditProvider == prov.ID
-			ui.Column(c.Key("prov-"+prov.ID)).FillWidth().Padding(10, 12).Margin(0, 0, 6, 0).Gap(8).Radius(10).Border(1, p.BorderSubtle).Background(p.Panel).Children(func() {
-				ui.Row(c).FillWidth().Gap(10).Children(func() {
+			groupedBlock(c.Key("prov-"+prov.ID), p, 8, func() {
+				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
-						ui.Row(c).Gap(8).Children(func() {
+						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, prov.Name).FontSize(p.font(fontBody)).FontWeight(600).TextColor(p.Text)
 							ui.Text(c, prov.ID).Font(monoFont).FontSize(p.font(fontCaption)).TextColor(p.Text3)
 							if prov.Configured {
@@ -250,9 +248,9 @@ func (d *desktop) piProviderSettings(c *ui.Context, p palette, s *settingsState)
 				})
 
 				if editing {
-					ui.Row(c).FillWidth().Gap(8).Padding(4, 0, 0, 0).Children(func() {
+					ui.Row(c).FillWidth().Gap(8).Padding(2, 0, 2, 0).Children(func() {
 						inp := ui.TextInput(c, &s.APIKeyDraft).Label(tr("API Key")).Placeholder(trf("输入 %s API Key…", prov.Name)).
-							Password().Grow(1).Height(34).Radius(7).Border(1, p.Border).Background(p.Elevated).AutoFocus()
+							Password().Grow(1).Height(34).Radius(7).Border(1, p.Border).Background(p.Input).AutoFocus()
 						save := func() {
 							key := strings.TrimSpace(s.APIKeyDraft)
 							if key == "" {
@@ -286,7 +284,9 @@ func (d *desktop) piProviderSettings(c *ui.Context, p palette, s *settingsState)
 			})
 		}
 		if shown == 0 {
-			empty(c, p, tr("没有匹配的 Provider。"))
+			groupedBlock(c, p, 0, func() {
+				empty(c, p, tr("没有匹配的 Provider。"))
+			})
 		}
 	})
 }
@@ -322,18 +322,23 @@ func (d *desktop) piResourcesSettings(c *ui.Context, p palette, s *settingsState
 			empty(c, p, tr("未发现已加载的 Pi 扩展。"))
 		} else {
 			for _, ext := range res.Extensions {
-				ui.Column(c.Key("ext-"+ext.Path)).FillWidth().Padding(8, 12).Margin(0, 0, 4, 0).Gap(3).Radius(8).Border(1, p.BorderSubtle).Background(p.Panel).Children(func() {
-					ui.Row(c).FillWidth().Gap(8).Children(func() {
-						ui.Text(c, ext.Name).FontSize(p.font(fontBody)).FontWeight(600).TextColor(p.Text)
-						badge(c, p, ext.Source, p.Text2, p.Subtle)
-						if len(ext.Tools) > 0 {
-							badge(c, p, trf("%d 工具", len(ext.Tools)), p.AccentText, p.AccentSoft)
-						}
-						if len(ext.Commands) > 0 {
-							badge(c, p, trf("%d 命令", len(ext.Commands)), p.Text2, p.Active)
-						}
+				ext := ext
+				groupedBlock(c.Key("ext-"+ext.Path), p, 2, func() {
+					ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+						ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
+							ui.Text(c, ext.Name).SingleLine().FontSize(p.font(fontBody)).FontWeight(600).TextColor(p.Text)
+							muted(c, p, ext.Path).Font(monoFont).FontSize(p.font(fontMicro)).SingleLine()
+						})
+						ui.Row(c).Gap(6).Shrink(0).AlignItems(ui.Center).Children(func() {
+							badge(c, p, ext.Source, p.Text2, p.Subtle)
+							if len(ext.Tools) > 0 {
+								badge(c, p, trf("%d 工具", len(ext.Tools)), p.AccentText, p.AccentSoft)
+							}
+							if len(ext.Commands) > 0 {
+								badge(c, p, trf("%d 命令", len(ext.Commands)), p.Text2, p.Active)
+							}
+						})
 					})
-					muted(c, p, ext.Path).Font(monoFont).FontSize(p.font(fontMicro)).SingleLine()
 				})
 			}
 		}
@@ -344,16 +349,19 @@ func (d *desktop) piResourcesSettings(c *ui.Context, p palette, s *settingsState
 			empty(c, p, tr("未发现已加载的 Skill。"))
 		} else {
 			for _, sk := range res.Skills {
-				ui.Column(c.Key("skill-"+sk.Name+"-"+sk.Path)).FillWidth().Padding(8, 12).Margin(0, 0, 4, 0).Gap(3).Radius(8).Border(1, p.BorderSubtle).Background(p.Panel).Children(func() {
-					ui.Row(c).FillWidth().Gap(8).Children(func() {
-						ui.Text(c, "/skill:"+sk.Name).Font(monoFont).FontSize(p.font(fontSmall)).FontWeight(600).TextColor(p.Text)
+				sk := sk
+				groupedBlock(c.Key("skill-"+sk.Name+"-"+sk.Path), p, 2, func() {
+					ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+						ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
+							ui.Text(c, "/skill:"+sk.Name).SingleLine().Font(monoFont).FontSize(p.font(fontSmall)).FontWeight(600).TextColor(p.Text)
+							if sk.Description != "" {
+								muted(c, p, sk.Description).FontSize(p.font(fontCaption)).LineHeight(1.45)
+							}
+						})
 						if sk.Source != "" {
 							badge(c, p, sk.Source, p.Text2, p.Subtle)
 						}
 					})
-					if sk.Description != "" {
-						muted(c, p, sk.Description).FontSize(p.font(fontCaption))
-					}
 				})
 			}
 		}
@@ -364,10 +372,11 @@ func (d *desktop) piResourcesSettings(c *ui.Context, p palette, s *settingsState
 			empty(c, p, tr("未发现 Prompt 模板。"))
 		} else {
 			for _, tpl := range res.Prompts {
-				ui.Column(c.Key("prompt-"+tpl.Name)).FillWidth().Padding(8, 12).Margin(0, 0, 4, 0).Gap(2).Radius(8).Border(1, p.BorderSubtle).Background(p.Panel).Children(func() {
+				tpl := tpl
+				groupedBlock(c.Key("prompt-"+tpl.Name), p, 2, func() {
 					ui.Text(c, "/"+tpl.Name).Font(monoFont).FontSize(p.font(fontSmall)).FontWeight(600).TextColor(p.Text)
 					if tpl.Description != "" {
-						muted(c, p, tpl.Description).FontSize(p.font(fontCaption))
+						muted(c, p, tpl.Description).FontSize(p.font(fontCaption)).LineHeight(1.45)
 					}
 				})
 			}
@@ -377,7 +386,10 @@ func (d *desktop) piResourcesSettings(c *ui.Context, p palette, s *settingsState
 	if len(res.ContextFiles) > 0 {
 		section(c, p, trf("上下文文件 (%d)", len(res.ContextFiles)), "", func() {
 			for _, f := range res.ContextFiles {
-				ui.Text(c, f).Font(monoFont).FontSize(p.font(fontCaption)).TextColor(p.Text2).Padding(2, 4)
+				f := f
+				groupedBlock(c.Key("ctx-"+f), p, 0, func() {
+					ui.Text(c, f).Font(monoFont).FontSize(p.font(fontCaption)).TextColor(p.Text2).Padding(2, 0)
+				})
 			}
 		})
 	}
@@ -385,15 +397,23 @@ func (d *desktop) piResourcesSettings(c *ui.Context, p palette, s *settingsState
 	if len(res.Diagnostics) > 0 {
 		section(c, p, trf("加载诊断 (%d)", len(res.Diagnostics)), "", func() {
 			for i, diag := range res.Diagnostics {
-				bg := p.WarningSoft
-				if diag.Type == "error" {
-					bg = p.DangerSoft
-				}
-				ui.Column(c.Key(fmt.Sprintf("diag-%d", i))).FillWidth().Padding(8, 10).Margin(0, 0, 4, 0).Radius(8).Background(bg).Children(func() {
-					ui.Text(c, diag.Message).FontSize(p.font(fontCaption)).TextColor(p.Text)
-					if diag.Path != "" {
-						muted(c, p, diag.Path).Font(monoFont).FontSize(p.font(fontMicro))
+				diag := diag
+				groupedBlock(c.Key(fmt.Sprintf("diag-%d", i)), p, 2, func() {
+					color := p.Warning
+					iconName := "TriangleAlert"
+					if diag.Type == "error" {
+						color = p.Danger
+						iconName = "CircleAlert"
 					}
+					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
+						ui.Box(c).Height(18).Center().Children(func() { icon(c, iconName, 14, color) })
+						ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
+							ui.Text(c, diag.Message).FontSize(p.font(fontCaption)).TextColor(p.Text)
+							if diag.Path != "" {
+								muted(c, p, diag.Path).Font(monoFont).FontSize(p.font(fontMicro))
+							}
+						})
+					})
 				})
 			}
 		})

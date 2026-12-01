@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"path/filepath"
 	"pi.desktop/internal/bridge"
 	"pi.desktop/internal/model"
 	"pi.desktop/internal/workspace"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -111,6 +111,19 @@ type conversation struct {
 	SideModelOpen                 bool
 	SideContextOpen               bool
 	SideFocusPrompt               bool
+	EditingItemID                 string
+	EditingDraft                  string
+	EditingAttachments            []model.Attachment
+	EditingFocus                  bool
+	EditingSubmitting             bool
+}
+
+func (v *conversation) clearEditing() {
+	v.EditingItemID = ""
+	v.EditingDraft = ""
+	v.EditingAttachments = nil
+	v.EditingFocus = false
+	v.EditingSubmitting = false
 }
 
 func isSideChatKey(key string) bool {
@@ -433,7 +446,7 @@ func (d *desktop) sendAttached(text string, v *conversation, attachments []model
 	if text == "" {
 		return
 	}
-	if v.Loading {
+	if v.Loading || v.EditingSubmitting {
 		if v.Draft == "" && len(v.Attachments) == 0 {
 			v.Draft, v.Attachments = text, attachments
 		}
@@ -500,7 +513,7 @@ func (d *desktop) sendAttached(text string, v *conversation, attachments []model
 		SessionID string `json:"sessionId"`
 		RunID     string `json:"runId"`
 	}
-	sendParams := map[string]any{"text": text, "model": v.State.Model, "attachments": attachments, "asyncStart": true}
+	sendParams := map[string]any{"text": text, "model": v.State.Model, "attachments": attachments, "asyncStart": true, "userItemId": user.ID}
 	if isSideChat {
 		sendParams["ephemeral"] = true
 	}
@@ -568,7 +581,7 @@ func (d *desktop) sendAttached(text string, v *conversation, attachments []model
 
 func (d *desktop) submit() {
 	v := d.current()
-	if v.Uploading || v.Loading {
+	if v.Uploading || v.Loading || v.EditingSubmitting {
 		return
 	}
 	// An empty Enter while a task runs (a stray key, an IME commit) does

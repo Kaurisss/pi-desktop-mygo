@@ -130,6 +130,7 @@ export interface SessionState {
 	rounds: number;
 	contextTokens: number;
 	contextWindow: number;
+	contextReserve?: number;
 	branch: string;
 	contextBreakdown: Record<string, number>;
 	usage?: UsageInfo;

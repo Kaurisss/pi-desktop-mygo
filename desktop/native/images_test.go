@@ -88,10 +88,10 @@ func TestReadImageToolVisibleWhenOperationGroupCollapsed(t *testing.T) {
 	}
 	d.images = map[string]*messageImage{"read:" + asset: {source: ui.NewBitmap(picture)}}
 	item := &model.FeedItem{ID: "image-read", Kind: "tool", Name: "read", Success: true, Args: map[string]any{"path": "image.png"}, Attachments: []model.Attachment{{AssetID: asset, Kind: "image", Name: "image.png", MIME: "image/png", Size: 100}}}
-	d.current().Open["group-image-read"] = false
+	rows := model.GroupFeed([]*model.FeedItem{item, {ID: "summary", Kind: "summary", Success: true}})
 	rendered := ui.Render(func(c *ui.Context) {
 		c.Root().Background(ui.RGB(255, 255, 255))
-		d.toolGroup(c, colors(false), model.FeedRow{ID: item.ID, Tools: []*model.FeedItem{item}})
+		d.feedRow(c, colors(false), rows[0], true)
 	}, 400, 300, 1)
 	red := 0
 	for y := 0; y < 300; y++ {

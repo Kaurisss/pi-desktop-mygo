@@ -191,7 +191,7 @@ export function branchEntriesToDetail(
 							imgIdx++;
 							blocks.push({
 								type: "media",
-								asset_id: `${entry.id}-img-${imgIdx}`,
+								asset_id: `${summary.session_id}:${entry.id}-img-${imgIdx}`,
 								kind: "image",
 								name: `image-${imgIdx}.png`,
 								mime_type: typeof p.mimeType === "string" ? p.mimeType : "image/png",

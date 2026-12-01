@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 	"pi.desktop/internal/model"
 )
@@ -29,24 +28,14 @@ func (d *desktop) view(c *ui.Context) {
 	root.Background(p.Chrome).Children(func() {
 		d.titlebar(c, p)
 		ui.Row(c).Grow(1).AlignItems(ui.Stretch).Background(p.Chrome).Children(func() {
-			leftWidth := d.preferences.SidebarWidth
-			if d.preferences.LeftCollapsed {
-				leftWidth = 0
-			}
-			ui.Column(c.Key("sidebar")).Width(leftWidth).FillHeight().ClipX().Background(p.Chrome).Transition(panelMotion).Children(func() {
-				if !d.preferences.LeftCollapsed {
-					d.sidebar(c, p)
-				}
-			})
 			if !d.preferences.LeftCollapsed {
+				ui.Column(c.Key("sidebar")).Width(d.preferences.SidebarWidth).FillHeight().ClipX().Background(p.Chrome).Children(func() {
+					d.sidebar(c, p)
+				})
 				d.splitter(c, p, &d.preferences.SidebarWidth, 200, 400, false)
 			}
-			leftInset := float32(0)
-			if d.preferences.LeftCollapsed {
-				leftInset = 8
-			}
 			shell := ui.Row(c.Key("workspace-shell")).Grow(1).Basis(0).MinWidth(360).FillHeight().
-				Margin(0, 0, 8, leftInset).Clip().Radius(12, 0, 0, 12).Border(1, p.Border).Background(p.Main)
+				Margin(0, 0, 8, 0).Clip().Radius(12, 0, 0, 12).Border(1, p.Border).Background(p.Main)
 			if !p.Dark {
 				shell.Shadow(0, 2, 10, -2, ui.RGBA(0, 0, 0, 0.055))
 			}
@@ -95,14 +84,29 @@ func (d *desktop) view(c *ui.Context) {
 }
 
 // conversationBody lays the feed under a floating composer: what scrolls
-// fades into the card under the header and under the composer, as macOS 26
-// lets content run under its bars.
+// fades smoothly above the composer while keeping the composer and its footer
+// on a crisp, solid surface with no bleed-through.
 func (d *desktop) conversationBody(c *ui.Context, p palette) {
 	ui.Box(c.Key("body")).Grow(1).Basis(0).MinHeight(0).FillWidth().Children(func() {
 		d.feed(c, p)
-		dock := ui.Column(c.Key("dock")).Absolute().Left(0).Right(0).Bottom(0).Padding(28, 0, 0, 0).PassThrough().
-			Material(glass.ScrollEdge{Bottom: true, Background: p.Main})
-		dock.Children(func() { d.composer(c, p, false) })
+		dock := ui.Column(c.Key("dock")).Absolute().Left(0).Right(0).Bottom(0).PassThrough()
+		dock.Children(func() {
+			// Smooth top feather fading scrolled feed content out completely before the composer card.
+			ui.Box(c).FillWidth().Height(28).PassThrough().LinearGradient(ui.LinearGradient{
+				Angle: 180,
+				Stops: []ui.GradientStop{
+					{Color: p.Main.Alpha(0), At: 0},
+					{Color: p.Main.Alpha(0.55), At: 0.45},
+					{Color: p.Main.Alpha(0.94), At: 0.85},
+					{Color: p.Main, At: 1},
+				},
+			})
+			// 100% opaque surface beneath the composer card, shadow, and footer bar so
+			// scrolled text underneath never shows through.
+			ui.Column(c).FillWidth().Padding(4, 0, 0, 0).Background(p.Main).PassThrough().Children(func() {
+				d.composer(c, p, false)
+			})
+		})
 		d.dockHeight = dock.LayoutBounds().H
 	})
 }

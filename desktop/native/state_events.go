@@ -363,6 +363,17 @@ func (d *desktop) runtimeEvent(v *conversation, event model.Event) {
 		if event.Type == "subagent_result" {
 			d.refreshState(v)
 		}
+	case "user_entry":
+		itemID, entryID := model.String(data["item_id"]), model.String(data["entry_id"])
+		if itemID != "" && entryID != "" {
+			for i := len(v.Items) - 1; i >= 0; i-- {
+				item := v.Items[i]
+				if item.ID == itemID && item.Kind == "user" && item.EntryID == "" {
+					item.EntryID = entryID
+					break
+				}
+			}
+		}
 	case "compaction_start":
 		v.State.Compacting = true
 	case "context_compacted":
