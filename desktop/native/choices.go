@@ -2,103 +2,246 @@ package main
 
 import (
 	"math"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 )
 
-type effortSliderState struct {
-	Value    float64
-	External string
-	Dragging bool
+type effortOption struct {
+	Value, Label string
 }
 
-func effortSlider(c *ui.Context, p palette, value string, supported bool, changed func(string)) {
-	root := ui.Column(c).FillWidth().Gap(4)
+var defaultEffortOptions = []effortOption{
+	{"off", "关闭"},
+	{"minimal", "极低"},
+	{"low", "低"},
+	{"medium", "中"},
+	{"high", "高"},
+	{"xhigh", "极高"},
+}
+
+var knownEffortLabels = map[string]string{
+	"off":     "关闭",
+	"minimal": "极低",
+	"low":     "低",
+	"medium":  "中",
+	"high":    "高",
+	"xhigh":   "极高",
+	"max":     "Max",
+}
+
+func effortLabel(value string) string {
+	if value == "" {
+		return tr("关闭")
+	}
+	if value == "max" {
+		return "Max"
+	}
+	if raw, ok := knownEffortLabels[value]; ok {
+		return tr(raw)
+	}
+	return value
+}
+
+func resolveEffortOptions(available []string) ([]effortOption, bool) {
+	if len(available) == 0 {
+		return defaultEffortOptions, false
+	}
+	seen := make(map[string]bool, len(available))
+	opts := make([]effortOption, 0, len(available))
+	for _, raw := range available {
+		val := strings.TrimSpace(raw)
+		if val == "" || seen[val] {
+			continue
+		}
+		seen[val] = true
+		label := val
+		if known, ok := knownEffortLabels[val]; ok {
+			label = known
+		}
+		opts = append(opts, effortOption{Value: val, Label: label})
+	}
+	if len(opts) < 2 {
+		return defaultEffortOptions, false
+	}
+	return opts, true
+}
+
+type effortSliderState struct {
+	Value     float64
+	External  string
+	OptionKey string
+	Dragging  bool
+}
+
+type effortLivePreview struct {
+	Active bool
+	Value  string
+}
+
+func effortSlider(c *ui.Context, p palette, value string, available []string, changed func(string)) {
+	effortSliderWithPreview(c, p, value, available, nil, changed)
+}
+
+func effortSliderWithPreview(c *ui.Context, p palette, value string, available []string, preview *effortLivePreview, changed func(string)) {
+	options, supported := resolveEffortOptions(available)
+	optionKey := strings.Join(available, ",")
+	root := ui.Column(c).FillWidth().Gap(0)
 	state := ui.Local(root, "effort", func() effortSliderState { return effortSliderState{} })
-	if !state.Dragging && state.External != value {
+	if !state.Dragging && (state.External != value || state.OptionKey != optionKey) {
 		state.Value = 0
-		for i, option := range effortOptions {
+		for i, option := range options {
 			if option.Value == value {
 				state.Value = float64(i)
+				break
 			}
 		}
 		state.External = value
+		state.OptionKey = optionKey
 	}
+	maxIdx := max(1, len(options)-1)
+	idx := max(0, min(len(options)-1, int(math.Round(state.Value))))
+	if preview != nil {
+		if supported && state.Dragging {
+			preview.Active = true
+			preview.Value = options[idx].Value
+		} else {
+			preview.Active = false
+			preview.Value = ""
+		}
+	}
+
 	root.Children(func() {
-		ui.Row(c).Children(func() {
-			muted(c, p, tr("思考强度")).Grow(1)
-			label := effortOptions[int(math.Round(state.Value))].Label
-			if !supported {
-				label = tr("不可用")
-			}
-			badge(c, p, label, p.Text2, p.Active)
+		// Axis labels directly above the slider track.
+		ui.Row(c).FillWidth().Margin(4, 0, 6, 0).Children(func() {
+			ui.Text(c, "Faster").FontSize(p.font(fontCaption)).TextColor(p.Text3)
+			ui.Spacer(c)
+			ui.Text(c, "Smarter").FontSize(p.font(fontCaption)).TextColor(p.Text3)
 		})
+
 		ui.Column(c).FillWidth().Disabled(!supported).Children(func() {
-			n := float32(len(effortOptions))
-			slider := ui.SliderBase(c, &state.Value, 0, float64(len(effortOptions)-1)).Step(1).
-				Label(tr("思考强度滑条")).Height(32).FillWidth().Radius(8)
-			inset := float32(12)
-			if w := slider.Bounds().W; w > 0 {
-				inset = w / (2 * n)
-			}
-			slider.PaddingX(inset)
-			position := slider.Animate("effort-position", float32(state.Value)/float32(len(effortOptions)-1), 100*time.Millisecond)
+			const thumbW float32 = 20
+			const pad float32 = 2
+			const edgeInset float32 = thumbW/2 + pad
+
+			slider := ui.SliderBase(c, &state.Value, 0, float64(maxIdx)).Step(1).
+				Label(tr("思考强度滑条")).Height(28).FillWidth().Radius(9)
+			slider.PaddingX(edgeInset)
+
+			targetPos := float32(state.Value) / float32(maxIdx)
+			position := slider.Animate("effort-position", targetPos, 100*time.Millisecond)
+
 			slider.Draw(func(canvas *ui.Painter, r ui.Rect) {
-				drawInset := r.W / (2 * n)
-				track := ui.Rect{X: r.X + drawInset, Y: r.Y + r.H/2 - 3, W: max(0, r.W-2*drawInset), H: 6}
-				fill := p.Ink
+				const trackR float32 = 9
+				const thumbR float32 = 7
+
+				// Monochrome black-and-white slider palette.
+				var trackBg, trackBorder, fillBg, thumbFill, dotOnFill, dotOnTrack ui.Color
+				if p.Dark {
+					trackBg = ui.RGB(16, 16, 18)
+					trackBorder = ui.RGBA(255, 255, 255, 0.14)
+					fillBg = ui.RGB(244, 244, 246)
+					thumbFill = ui.RGB(18, 18, 20)
+					dotOnFill = ui.RGBA(0, 0, 0, 0.38)
+					dotOnTrack = ui.RGBA(255, 255, 255, 0.30)
+				} else {
+					trackBg = ui.RGB(255, 255, 255)
+					trackBorder = ui.RGBA(0, 0, 0, 0.14)
+					fillBg = ui.RGB(20, 20, 22)
+					thumbFill = ui.RGB(255, 255, 255)
+					dotOnFill = ui.RGBA(255, 255, 255, 0.45)
+					dotOnTrack = ui.RGBA(0, 0, 0, 0.28)
+				}
+
+				canvas.Fill(r, trackBg, trackR)
+				canvas.Stroke(r, trackBorder, trackR, 1)
+
+				span := max(0, r.W-2*edgeInset)
+				cx := r.X + edgeInset + span*position
+				thumb := ui.Rect{
+					X: cx - thumbW/2,
+					Y: r.Y + pad,
+					W: thumbW,
+					H: max(0, r.H-2*pad),
+				}
+
+				fillW := min(r.W, (thumb.X+thumb.W+pad)-r.X)
 				if !supported {
-					fill = p.Text4
-				}
-				pill := ui.Rect{X: track.X - 3, Y: track.Y, W: track.W + 6, H: track.H}
-				canvas.Fill(pill, p.Active, 3)
-				x := track.X + track.W*position
-				if x > track.X {
-					canvas.Fill(ui.Rect{X: pill.X, Y: track.Y, W: (x - pill.X) + 3, H: track.H}, fill, 3)
-				}
-				for i := range effortOptions {
-					tx := track.X + track.W*float32(i)/float32(len(effortOptions)-1)
-					tick := p.BorderStrong
-					if tx <= x {
-						tick = p.InkText.Alpha(0.6)
+					fillCol := fillBg.Alpha(0.24)
+					if fillW > 0 {
+						canvas.Clip(r, trackR, func() {
+							canvas.Fill(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, fillCol, trackR)
+						})
 					}
-					canvas.Fill(ui.Rect{X: tx - 1.5, Y: track.Y + 1.5, W: 3, H: 3}, tick, 2)
+				} else if fillW > 0 {
+					canvas.Clip(r, trackR, func() {
+						canvas.Fill(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, fillBg, trackR)
+					})
 				}
-				// A capsule thumb, white and raised, as a macOS slider's.
-				thumb := ui.Rect{X: x - 11, Y: r.Y + r.H/2 - 8, W: 22, H: 16}
-				canvas.Shadow(thumb, 8, 0, 1, 4, 0, ui.RGBA(0, 0, 0, 0.2))
-				canvas.Fill(thumb, p.Thumb, 8)
-				canvas.Stroke(thumb, p.Border, 8, 1)
+
+				// Discrete step dots evenly distributed across the track.
+				const dotSize float32 = 3.5
+				for i := range options {
+					dotX := r.X + edgeInset + span*float32(i)/float32(maxIdx)
+					dotCol := dotOnTrack
+					if !supported {
+						dotCol = dotOnTrack.Alpha(0.45)
+					} else if dotX <= thumb.X+thumb.W {
+						dotCol = dotOnFill
+					}
+					canvas.Fill(ui.Rect{
+						X: dotX - dotSize/2,
+						Y: r.Y + r.H/2 - dotSize/2,
+						W: dotSize,
+						H: dotSize,
+					}, dotCol, dotSize/2)
+				}
+
+				// Inset monochrome rounded-rectangle thumb with concentric radius.
+				if supported {
+					shadowAlpha := float32(0.22)
+					if !p.Dark {
+						shadowAlpha = 0.16
+					}
+					canvas.Shadow(thumb, thumbR, 0, 1, 3, 0, ui.RGBA(0, 0, 0, shadowAlpha))
+				}
+				if !supported {
+					thumbFill = thumbFill.Alpha(0.75)
+				}
+				canvas.Fill(thumb, thumbFill, thumbR)
 			})
+
 			commit := slider.Changed() && !slider.Pressed()
 			if slider.Pressed() {
 				state.Dragging = true
+				if preview != nil && supported {
+					cur := options[max(0, min(len(options)-1, int(math.Round(state.Value))))].Value
+					if !preview.Active || preview.Value != cur {
+						preview.Active = true
+						preview.Value = cur
+						c.AnimationFrame()
+					}
+				}
 			} else if state.Dragging {
 				state.Dragging = false
+				if preview != nil {
+					preview.Active = false
+					preview.Value = ""
+				}
 				commit = true
 			}
 			if supported && commit {
-				changed(effortOptions[int(math.Round(state.Value))].Value)
-			}
-			ui.Row(c).FillWidth().Children(func() {
-				for i, option := range effortOptions {
-					b := ui.ButtonBase(c).Label(tr("思考强度：") + tr(option.Label)).Grow(1).Basis(0).Height(26).Radius(8).Center().FontSize(p.font(fontCaption)).TextColor(p.Text3)
-					if i == int(math.Round(state.Value)) && supported {
-						b.TextColor(p.Text).FontWeight(600)
-					} else if b.Hovered() {
-						b.Background(p.Hover)
-					}
-					b.Children(func() { ui.Text(c, tr(option.Label)).NoWrap() })
-					if b.Clicked() && supported {
-						state.Value = float64(i)
-						changed(option.Value)
-					}
+				selected := options[max(0, min(len(options)-1, int(math.Round(state.Value))))].Value
+				if selected != state.External {
+					state.External = selected
+					changed(selected)
 				}
-			})
+			}
 		})
+
 		if !supported {
-			muted(c, p, tr("选择支持思考强度的模型后可调整")).FontSize(p.font(fontCaption))
+			muted(c, p, tr("选择支持思考强度的模型后可调整")).Margin(6, 0, 0, 0).FontSize(p.font(fontCaption))
 		}
 	})
 }

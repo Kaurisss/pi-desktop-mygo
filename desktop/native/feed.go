@@ -234,6 +234,7 @@ func (d *desktop) message(c *ui.Context, p palette, item *model.FeedItem, last b
 				}
 				if !v.Busy && !v.Loading && !v.EditingSubmitting && item.EntryID != "" && iconButton(c, p, "PencilLine", tr("编辑")).Size(26, 26).Clicked() {
 					v.EditingItemID = item.ID
+					v.EditingEntryID = item.EntryID
 					v.EditingDraft = item.Text
 					v.EditingAttachments = append([]model.Attachment(nil), item.Attachments...)
 					v.EditingFocus = true

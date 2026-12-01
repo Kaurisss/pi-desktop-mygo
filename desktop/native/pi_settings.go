@@ -11,13 +11,6 @@ import (
 
 func (d *desktop) piModelSettings(c *ui.Context, p palette, s *settingsState) {
 	v := d.current()
-	supports := false
-	for _, m := range d.models {
-		if m.ID == v.State.Model {
-			supports = m.SupportsEffort
-			break
-		}
-	}
 
 	section(c, p, tr("默认模型"), tr("选择当前会话并持久化为 Pi 全局默认模型（写入 ~/.pi/agent/settings.json）"), func() {
 		ui.Row(c).FillWidth().Padding(4, 0, 8, 0).Children(func() {
@@ -83,7 +76,7 @@ func (d *desktop) piModelSettings(c *ui.Context, p palette, s *settingsState) {
 							}
 						})
 						if row.Clicked() {
-							d.changeState("setModel", map[string]any{"model": m.ID, "persist": true})
+							d.changeStateFor(v, "setModel", map[string]any{"model": m.ID, "persist": true})
 						}
 					}
 				})
@@ -92,12 +85,16 @@ func (d *desktop) piModelSettings(c *ui.Context, p palette, s *settingsState) {
 	})
 
 	effortDescription := tr("控制 Pi 推理模型的默认思考深度（同步保存到全局配置）。")
-	if !supports {
+	if len(v.State.AvailableEfforts) < 2 {
 		effortDescription = tr("当前选中的模型不支持调整思考强度。")
 	}
 	section(c, p, tr("思考强度"), effortDescription, func() {
-		effortSlider(c, p, v.State.Effort, supports, func(value string) {
-			d.changeState("setThinkingLevel", map[string]any{"level": value, "persist": true})
+		defaultLevel := v.State.DefaultEffort
+		ui.Text(c, trf("当前会话 %s", effortLabel(v.State.Effort))).FontSize(p.font(fontSmall)).TextColor(p.Text2)
+		ui.Text(c, trf("全局默认 %s", effortLabel(defaultLevel))).FontSize(p.font(fontSmall)).TextColor(p.Text2)
+		effortSlider(c, p, defaultLevel, v.State.AvailableEfforts, func(value string) {
+			v.State.DefaultEffort = value
+			d.changeStateFor(v, "setThinkingLevel", map[string]any{"level": value, "persist": true})
 		})
 	})
 
@@ -105,7 +102,7 @@ func (d *desktop) piModelSettings(c *ui.Context, p palette, s *settingsState) {
 		autoCompact := v.State.AutoCompaction
 		settingsRow(c, p, tr("自动压缩上下文"), tr("上下文接近窗口上限时由 Pi 自动摘要归档较早回合"), func() {
 			if toggle(c, p, &autoCompact, tr("自动压缩上下文")).Changed() {
-				d.changeState("setAutoCompaction", map[string]any{"enabled": autoCompact})
+				d.changeStateFor(v, "setAutoCompaction", map[string]any{"enabled": autoCompact})
 			}
 		})
 		steerMode := v.State.SteeringMode
@@ -114,7 +111,7 @@ func (d *desktop) piModelSettings(c *ui.Context, p palette, s *settingsState) {
 		}
 		settingsRow(c, p, tr("Steer 投递策略"), tr("运行中多条引导消息是一次逐条还是合并投递"), func() {
 			segmented(c, p, tr("Steer 策略"), steerMode, [][2]string{{"one-at-a-time", "逐条"}, {"all", "全部合并"}}, func(val string) {
-				d.changeState("setQueueModes", map[string]any{"steeringMode": val})
+				d.changeStateFor(v, "setQueueModes", map[string]any{"steeringMode": val})
 			})
 		})
 		followMode := v.State.FollowUpMode
@@ -123,7 +120,7 @@ func (d *desktop) piModelSettings(c *ui.Context, p palette, s *settingsState) {
 		}
 		settingsRow(c, p, tr("Follow-up 投递策略"), tr("回合结束后的排队消息是一次逐条还是合并投递"), func() {
 			segmented(c, p, tr("Follow-up 策略"), followMode, [][2]string{{"one-at-a-time", "逐条"}, {"all", "全部合并"}}, func(val string) {
-				d.changeState("setQueueModes", map[string]any{"followUpMode": val})
+				d.changeStateFor(v, "setQueueModes", map[string]any{"followUpMode": val})
 			})
 		})
 	})

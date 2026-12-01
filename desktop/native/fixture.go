@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -61,7 +62,7 @@ func (f *fixtureClient) Request(_ context.Context, method string, params any, ta
 		f.State.SessionID = ""
 		result = f.State
 	case "setModel":
-		f.State.Model = model.String(p["model"])
+		setFixtureModel(&f.State, model.String(p["model"]))
 		result = f.State
 	case "setThinkingLevel", "setEffort":
 		level := model.String(p["level"])
@@ -69,6 +70,9 @@ func (f *fixtureClient) Request(_ context.Context, method string, params any, ta
 			level = model.String(p["effort"])
 		}
 		f.State.Effort = level
+		if model.Bool(p["persist"]) {
+			f.State.DefaultEffort = level
+		}
 		result = f.State
 	case "setPermissionMode":
 		f.State.PermissionMode = model.String(p["mode"])
@@ -190,8 +194,24 @@ func fixturePaths() []string {
 func fixtureChanges() []model.Change {
 	return []model.Change{{Path: "desktop/native/shell.go", Status: " M", Additions: 12, Deletions: 3}, {Path: "desktop/native/composer.go", Status: "??", Additions: 40}, {Path: "desktop/pi-sidecar/src/router.ts", Status: "M ", Additions: 5, Deletions: 5}}
 }
+func setFixtureModel(state *model.State, id string) {
+	state.Model = id
+	state.AvailableEfforts = []string{"off"}
+	if id == "anthropic/claude-sonnet-4-6" {
+		state.AvailableEfforts = []string{"off", "minimal", "low", "medium", "high", "max"}
+	}
+	if !slices.Contains(state.AvailableEfforts, state.Effort) {
+		state.Effort = state.AvailableEfforts[0]
+	}
+}
+
 func fixtureCommands() []model.Command {
-	return []model.Command{{Name: "/help", Usage: "/help", Summary: "查看命令"}, {Name: "/model", Usage: "/model <模型>", Summary: "切换模型"}, {Name: "/effort", Usage: "/effort <强度>", Summary: "思考强度"}, {Name: "/new", Summary: "新建任务"}, {Name: "/clear", Summary: "清空视图"}, {Name: "/compact", Summary: "压缩上下文"}, {Name: "/resume", Summary: "恢复会话"}, {Name: "/continue", Summary: "继续任务"}, {Name: "/skill", Summary: "加载技能"}}
+	return []model.Command{
+		{Name: "new", Usage: "/new", Summary: "新建任务", Source: "builtin"},
+		{Name: "tree", Usage: "/tree", Summary: "浏览会话树", Source: "builtin"},
+		{Name: "thinking", Usage: "/thinking <level>", Summary: "思考强度", Source: "builtin"},
+		{Name: "model", Usage: "/model <模型>", Summary: "切换模型", Source: "builtin"},
+	}
 }
 func fixtureDiff() string {
 	return "diff --git a/desktop/native/shell.go b/desktop/native/shell.go\n--- a/desktop/native/shell.go\n+++ b/desktop/native/shell.go\n@@ -12,3 +12,4 @@\n func theme() {\n-\tdark := true\n+\tmode := \"system\"\n+\t// Follow the system appearance\n }"
@@ -199,13 +219,12 @@ func fixtureDiff() string {
 
 func fixturePiConfig() model.PiConfig {
 	return model.PiConfig{
-		AgentDir:             `C:\Users\you\.pi\agent`,
-		DefaultProvider:      "anthropic",
-		DefaultModel:         "claude-sonnet-4-6",
-		DefaultThinkingLevel: "medium",
-		AutoCompaction:       true,
-		SteeringMode:         "one-at-a-time",
-		FollowUpMode:         "one-at-a-time",
+		AgentDir:        `C:\Users\you\.pi\agent`,
+		DefaultProvider: "anthropic",
+		DefaultModel:    "claude-sonnet-4-6",
+		AutoCompaction:  true,
+		SteeringMode:    "one-at-a-time",
+		FollowUpMode:    "one-at-a-time",
 		Providers: []model.ProviderAuthInfo{
 			{ID: "anthropic", Name: "Anthropic", Configured: true, Source: "api_key", HasApiKeyAuth: true, HasOAuthAuth: true, ModelCount: 6},
 			{ID: "openai", Name: "OpenAI", Configured: false, HasApiKeyAuth: true, ModelCount: 8},
@@ -234,7 +253,9 @@ func loadFixture(d *desktop, page string) {
 		{ID: "openai/gpt-5", Name: "GPT-5", Provider: "openai", Available: false, SupportsEffort: true},
 	}
 	state := initialState()
-	state.Model = "fake"
+	setFixtureModel(&state, "fake")
+	state.DefaultEffort = "off"
+	state.Commands = fixtureCommands()
 	state.Branch = "main"
 	state.ContextTokens = 18400
 	state.Breakdown = map[string]int{"system": 6200, "tools": 9800, "messages": 2400}
@@ -273,7 +294,7 @@ func loadFixture(d *desktop, page string) {
 	d.recent = []string{root}
 	d.sessions = sessions
 	d.models = models
-	d.commands = fixtureCommands()
+
 	d.piConfig = piCfg
 	v := d.current()
 	v.Workspace = root
@@ -291,7 +312,7 @@ func loadFixture(d *desktop, page string) {
 		v.Items = []*model.FeedItem{items[0], {ID: "reasoning-example", Kind: "reasoning", Pending: true, StartedAt: v.StartedAt, Text: "先检查事件流从接口到界面的路径，确认每个片段都进入对应会话。\n\n将思考内容与最终回答分开展示，完成后保留折叠入口，避免长文本挤占对话区域。"}}
 		v.rebuildRows()
 	case page == "model-menu":
-		v.State.Model = models[1].ID
+		setFixtureModel(&v.State, models[1].ID)
 		v.State.Effort = "high"
 		d.modelOpen = true
 	case page == "collapsed":
@@ -307,7 +328,7 @@ func loadFixture(d *desktop, page string) {
 			v.Tasks = []model.Task{{ID: "t1", Title: "读取改动文件", Status: "done"}, {ID: "t2", Title: "运行构建", Status: "done"}, {ID: "t3", Title: "整理结论", Status: "running"}}
 			v.Open["group-"+v.Rows[1].ID] = true
 			v.Open["tool-c3"] = true
-			v.State.Model = models[1].ID
+			setFixtureModel(&v.State, models[1].ID)
 			v.State.Effort = "high"
 			bg := newConversation("bridge", root, initialState())
 			bg.SessionID = "bridge"

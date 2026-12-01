@@ -17,7 +17,7 @@ func (f auditRequester) Request(ctx context.Context, method string, params, targ
 	return f(ctx, method, params, target)
 }
 
-func TestContinueCompletionBeforeReplyDoesNotLeaveTheViewBusy(t *testing.T) {
+func TestSlashCompletionBeforeReplyDoesNotLeaveTheViewBusy(t *testing.T) {
 	queue := make(chan func(), 30)
 	d := newDesktop(func(fn func()) { queue <- fn })
 	t.Cleanup(func() { d.closed.Store(true) })
@@ -26,28 +26,30 @@ func TestContinueCompletionBeforeReplyDoesNotLeaveTheViewBusy(t *testing.T) {
 	d.client = auditRequester(func(_ context.Context, method string, _ any, target any) error {
 		if method == "runSlash" {
 			d.schedule(func() {
-				d.finish(v, bridge.Event{Event: "run_done", Result: json.RawMessage(`{"exit_reason":"completed"}`)})
+				d.handleEvent(bridge.Event{Event: "run_started", ClientKey: v.Key, RunID: "fast"})
+				d.handleEvent(bridge.Event{Event: "run_done", ClientKey: v.Key, RunID: "fast", Result: json.RawMessage(`{"exit_reason":"completed"}`)})
 			})
-			return json.Unmarshal([]byte(`{"action":"continue"}`), target)
+			return json.Unmarshal([]byte(`{"action":"started","state":{"running":true,"runId":"fast"}}`), target)
 		}
 		if target != nil {
 			return json.Unmarshal([]byte(`null`), target)
 		}
 		return nil
 	})
-	d.slash("/continue", v)
-	if !v.Busy {
-		t.Fatal("continue was not marked busy before dispatch")
+	d.slash("/extension-command", v)
+	if v.Busy || !v.SlashPending {
+		t.Fatal("pending slash request was presented as a running turn")
 	}
-	for i := 0; i < 2; i++ {
+	deadline := time.After(time.Second)
+	for v.SlashPending {
 		select {
 		case fn := <-queue:
 			fn()
-		case <-time.After(time.Second):
+		case <-deadline:
 			t.Fatal("missing completion or reply")
 		}
 	}
-	if v.Busy {
+	if v.Busy || v.State.Running || v.SlashPending {
 		t.Fatal("late slash reply overwrote completion")
 	}
 }

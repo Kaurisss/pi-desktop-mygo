@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"image/color"
 	"image/png"
 	"os"
@@ -124,6 +125,67 @@ func TestComposerDockBackdropHidesUnderlyingContent(t *testing.T) {
 	}
 }
 
+func TestComposerDockBackdropOpaqueOverScrolledFeed(t *testing.T) {
+	r := newTestRig(t, "conversation")
+	v := r.d.current()
+	r.d.preferences.RightCollapsed = true
+	r.d.preferences.ReduceMotion = true
+
+	var long strings.Builder
+	long.WriteString("### 输出内容\n\n")
+	for i := 1; i <= 50; i++ {
+		long.WriteString("- 密集列表条目：用于验证滚动时底部渐变过渡与输入框/状态栏底部完全不透明遮挡效果。\n")
+	}
+	long.WriteString("\n结尾一段正文，用于验证最后一条消息滚到底部时不会被底部输入框遮挡。\n")
+	v.Items = []*model.FeedItem{
+		{ID: "u1", Kind: "user", Text: "查看长列表在输入框底部的遮罩表现"},
+		{ID: "a1", Kind: "assistant", Text: long.String()},
+	}
+	v.rebuildRows()
+	r.ui.Frame()
+	v.List.HoldPlace()
+	v.List.ScrollTo(0, ui.Start)
+	r.ui.Frame()
+	r.settle()
+
+	outDir := os.Getenv("CAPTURE_FEED_PREVIEW")
+	for _, tc := range []struct {
+		theme string
+		want  color.RGBA
+	}{
+		{theme: "light", want: color.RGBA{R: 255, G: 255, B: 255, A: 255}},
+		{theme: "dark", want: color.RGBA{R: 24, G: 24, B: 24, A: 255}},
+	} {
+		r.d.preferences.Theme = tc.theme
+		r.ui.Frame()
+		r.settle()
+		if outDir != "" {
+			_ = os.MkdirAll(outDir, 0755)
+			f, err := os.Create(filepath.Join(outDir, "composer-dock-"+tc.theme+".png"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := png.Encode(f, r.ui.Image()); err != nil {
+				_ = f.Close()
+				t.Fatal(err)
+			}
+			_ = f.Close()
+		}
+
+		// Sample the solid bottom padding margin directly below composerFoot:
+		// every pixel beneath the footer controls must equal pure p.Main without bleed-through.
+		img := r.ui.Image()
+		bounds := img.Bounds()
+		yBottom := bounds.Max.Y - 11 // 3px above the 8px bottom shell border -> inside composer 10px bottom padding
+		for x := bounds.Min.X + 420; x < bounds.Max.X-120; x += 24 {
+			c := color.RGBAModel.Convert(img.At(x, yBottom)).(color.RGBA)
+			if c != tc.want {
+				t.Fatalf("%s theme scrolled feed leaked into bottom dock padding at (%d,%d): got rgba=%+v want=%+v", tc.theme, x, yBottom, c, tc.want)
+			}
+		}
+	}
+}
+
 func TestPendingToolsDoNotAutoExpandAndCollapse(t *testing.T) {
 	r := newTestRig(t, "home")
 	v := r.d.current()
@@ -178,7 +240,6 @@ func TestInlinePromptEditReplacesRegenerateAndRewindsOnSubmit(t *testing.T) {
 	navigationDone := make(chan struct{})
 	finishNavigation := sync.OnceFunc(func() { close(navigationDone) })
 	defer finishNavigation()
-	sessionState := v.State
 	r.d.client = fakeRequester(func(_ context.Context, method string, params any, target any) error {
 		m, _ := params.(map[string]any)
 		callsMu.Lock()
@@ -192,7 +253,7 @@ func TestInlinePromptEditReplacesRegenerateAndRewindsOnSubmit(t *testing.T) {
 				"cancelled":  false,
 				"leafId":     "e1",
 				"editorText": "",
-				"state":      sessionState,
+				"state":      v.State,
 			}
 		case "sendPrompt":
 			payload = map[string]any{
@@ -216,11 +277,9 @@ func TestInlinePromptEditReplacesRegenerateAndRewindsOnSubmit(t *testing.T) {
 		MIME:    "application/pdf",
 		Size:    512,
 	}
-	failed := &model.FeedItem{ID: "failed-user", Kind: "user", Text: "failed to send"}
 	v.Items = []*model.FeedItem{
 		{ID: "u1", Kind: "user", EntryID: "e1", Text: "first prompt"},
 		{ID: "a1", Kind: "assistant", Text: "first reply"},
-		failed,
 		{ID: "u2", Kind: "user", EntryID: "e2", Text: "second prompt", Attachments: []model.Attachment{pdfAtt}},
 		{ID: "a2", Kind: "assistant", Text: "second reply"},
 	}
@@ -255,9 +314,9 @@ func TestInlinePromptEditReplacesRegenerateAndRewindsOnSubmit(t *testing.T) {
 	r.ui.Move(u2Edit.X+u2Edit.W/2, u2Edit.Y+u2Edit.H/2)
 	r.ui.ClickAt(u2Edit.X+u2Edit.W/2, u2Edit.Y+u2Edit.H/2)
 
-	if v.EditingItemID != "u2" || v.EditingDraft != "second prompt" || len(v.EditingAttachments) != 1 {
-		t.Fatalf("expected inline edit state populated for u2, got id=%q draft=%q att=%d",
-			v.EditingItemID, v.EditingDraft, len(v.EditingAttachments))
+	if v.EditingItemID != "u2" || v.EditingEntryID != "e2" || v.EditingDraft != "second prompt" || len(v.EditingAttachments) != 1 {
+		t.Fatalf("expected inline edit state populated for u2, got id=%q entry=%q draft=%q att=%d",
+			v.EditingItemID, v.EditingEntryID, v.EditingDraft, len(v.EditingAttachments))
 	}
 	if _, ok := r.ui.Find("编辑提示词"); !ok {
 		t.Fatal("inline prompt editor TextArea did not render")
@@ -305,8 +364,9 @@ func TestInlinePromptEditReplacesRegenerateAndRewindsOnSubmit(t *testing.T) {
 		t.Fatalf("expected EditingAttachments empty after removal, got %d", len(v.EditingAttachments))
 	}
 	r.ui.Key(0, ui.KeyEscape)
-	if v.EditingItemID != "" || len(v.Items) != 5 || len(v.Items[3].Attachments) != 1 {
-		t.Fatalf("Escape must restore prompt card and attachment: editing=%q items=%d", v.EditingItemID, len(v.Items))
+	if v.EditingItemID != "" || len(v.Items) != 4 || len(v.Items[2].Attachments) != 1 {
+		t.Fatalf("Escape must restore prompt card without mutating items: editing=%q items=%d att=%d",
+			v.EditingItemID, len(v.Items), len(v.Items[2].Attachments))
 	}
 	// Clicking 编辑 again then clicking 取消 must also restore cleanly.
 	editBtns = collectEditButtons()
@@ -369,7 +429,8 @@ func TestInlinePromptEditReplacesRegenerateAndRewindsOnSubmit(t *testing.T) {
 	if v.EditingItemID != "" {
 		t.Fatalf("expected inline editing cleared after submit, got %q", v.EditingItemID)
 	}
-	if len(v.Items) < 4 || v.Items[0].Text != "first prompt" || v.Items[1].Text != "first reply" || v.Items[2] != failed || v.Items[3].Text != "edited second prompt" {
+	// v.Items must now be [u1, a1, edited user, thinking].
+	if len(v.Items) < 3 || v.Items[0].Text != "first prompt" || v.Items[1].Text != "first reply" || v.Items[2].Text != "edited second prompt" {
 		t.Fatalf("unexpected feed items after edit rewind & resend: %+v", v.Items)
 	}
 	for _, it := range v.Items {
@@ -378,13 +439,24 @@ func TestInlinePromptEditReplacesRegenerateAndRewindsOnSubmit(t *testing.T) {
 		}
 	}
 
-	userEntry, _ := json.Marshal(model.Event{Type: "user_entry", Data: map[string]any{
-		"item_id": v.Items[3].ID, "entry_id": "e2-new",
-	}})
-	r.d.handleEvent(bridge.Event{Event: "agent_event", ClientKey: v.Key, Item: userEntry})
+	// Verify the live user_entry event populates EntryID on the resent Go user item.
+	userEntryPayload, _ := json.Marshal(map[string]any{
+		"seq":  1,
+		"type": "user_entry",
+		"data": map[string]any{
+			"item_id":  v.Items[2].ID,
+			"entry_id": "e2-new",
+		},
+	})
+	r.d.handleEvent(bridge.Event{
+		Event:     "agent_event",
+		ClientKey: v.Key,
+		Item:      userEntryPayload,
+	})
 	r.settle()
-	if v.Items[0].EntryID != "e1" || v.Items[3].EntryID != "e2-new" || failed.EntryID != "" {
-		t.Fatalf("unexpected entry IDs: first=%q edited=%q failed=%q", v.Items[0].EntryID, v.Items[3].EntryID, failed.EntryID)
+	if v.Items[0].EntryID != "e1" || v.Items[2].EntryID != "e2-new" {
+		t.Fatalf("expected user_entry event to sync EntryID onto resent user item: item0=%q item2=%q",
+			v.Items[0].EntryID, v.Items[2].EntryID)
 	}
 }
 
@@ -656,7 +728,7 @@ func TestSettingsProvidersAndExtensionsFlatGroupedRows(t *testing.T) {
 	}
 }
 
-func TestContextPopoverShowsStripedReserve(t *testing.T) {
+func TestContextPopoverMulticolorBarAndIcons(t *testing.T) {
 	r := newTestRig(t, "conversation")
 	r.d.preferences.RightCollapsed = true
 	r.d.preferences.Theme = "light"
@@ -690,24 +762,162 @@ func TestContextPopoverShowsStripedReserve(t *testing.T) {
 		}
 	}
 
+	// Ensure diagonal stripes inside 回复预留 vary pixel colors rather than collapsing into a flat box.
 	r.d.preferences.Theme = "light"
 	r.ui.Frame()
 	r.ui.Advance(250 * time.Millisecond)
 	r.ui.Frame()
 	bar, ok := r.ui.Access("上下文窗口")
 	if !ok || bar.Bounds.W <= 0 {
-		t.Fatal("missing context progress bar")
+		t.Fatal("missing accessible context progress bar")
 	}
 	img := r.ui.Image()
-	// The fixture uses 37.5% of the window and reserves the next 12.5%.
 	left := int(bar.Bounds.X+bar.Bounds.W*0.375) + 3
 	right := int(bar.Bounds.X+bar.Bounds.W*0.5) - 3
-	y := int(bar.Bounds.Y + bar.Bounds.H/2)
-	stripeColors := map[color.RGBA]bool{}
+	barY := int(bar.Bounds.Y + bar.Bounds.H/2)
+	seenStripeColors := map[color.RGBA]bool{}
 	for x := left; x < right; x++ {
-		stripeColors[img.RGBAAt(x, y)] = true
+		seenStripeColors[color.RGBAModel.Convert(img.At(x, barY)).(color.RGBA)] = true
 	}
-	if len(stripeColors) < 2 {
-		t.Fatalf("reserve bar has no stripe variation: %+v", stripeColors)
+	if len(seenStripeColors) < 2 {
+		t.Fatalf("expected diagonal stripe variation in reserve bar at y=%d, got single color %+v", barY, seenStripeColors)
 	}
+}
+
+func TestModelSelectorVideoSliderAndAccordion(t *testing.T) {
+	r := newTestRig(t, "conversation")
+	r.ui.SetPreferences(ui.Preferences{ReduceMotion: false})
+	r.d.preferences.Theme = "dark"
+	v := r.d.current()
+	v.State.Effort = "medium"
+	r.d.client.(*fixtureClient).State = v.State
+	r.ui.Frame()
+
+	click(t, r.ui, "切换模型")
+	r.ui.Frame()
+	r.ui.Advance(250 * time.Millisecond)
+	r.ui.Frame()
+
+	for _, text := range []string{"Faster", "Smarter", "中"} {
+		if !r.ui.HasText(text) {
+			t.Fatalf("folded model selector missing %q: texts=%v", text, r.ui.Texts())
+		}
+	}
+	for _, txt := range r.ui.Texts() {
+		if txt == "思考强度" {
+			t.Fatal("standalone 思考强度 row should be removed; current effort lives inside the top model ghost button")
+		}
+	}
+	headerFolded, ok := r.ui.Find("展开模型列表")
+	if !ok {
+		t.Fatal("centered model ghost toggle button missing")
+	}
+	sliderRect, ok := r.ui.Find("思考强度滑条")
+	if !ok {
+		t.Fatal("effort slider missing")
+	}
+	if r.ui.HasText("?") {
+		t.Fatal("help question-mark row should be removed from effort panel")
+	}
+	// Verify current effort label ("中") sits centered inside the top ghost button below the model name.
+	effortInBtn, ok := r.ui.Find("中")
+	if !ok {
+		t.Fatal("current effort label missing inside top ghost button")
+	}
+	if effortInBtn.Y < headerFolded.Y || effortInBtn.Y+effortInBtn.H > headerFolded.Y+headerFolded.H {
+		t.Fatalf("expected current effort inside top ghost button: btn=%+v effort=%+v", headerFolded, effortInBtn)
+	}
+	// Verify centered ghost button sits horizontally centered above the slider track.
+	headerCenter := headerFolded.X + headerFolded.W/2
+	sliderCenter := sliderRect.X + sliderRect.W/2
+	if d := headerCenter - sliderCenter; d < -3 || d > 3 {
+		t.Fatalf("model ghost button not centered over slider: headerCenter=%.1f sliderCenter=%.1f", headerCenter, sliderCenter)
+	}
+
+	outDir := os.Getenv("CAPTURE_FEED_PREVIEW")
+	capture := func(name string) {
+		if outDir == "" {
+			return
+		}
+		_ = os.MkdirAll(outDir, 0755)
+		if f, err := os.Create(filepath.Join(outDir, name)); err == nil {
+			_ = png.Encode(f, r.ui.Image())
+			_ = f.Close()
+		}
+	}
+	capture("model-selector-dark-medium.png")
+
+	// Drag slider to max ("max" -> "Max") and verify monochrome black-and-white colors (no purple highlight).
+	sy := sliderRect.Y + sliderRect.H/2
+	r.ui.Press(sliderRect.X+12, sy)
+	r.ui.Move(sliderRect.X+sliderRect.W-12, sy)
+	r.ui.Release(sliderRect.X+sliderRect.W-12, sy)
+	r.settle()
+	r.ui.Advance(300 * time.Millisecond)
+	r.ui.Frame()
+	if v.State.Effort != "max" {
+		t.Fatalf("expected max effort after dragging to far right, got %q", v.State.Effort)
+	}
+	if !r.ui.HasText("Max") {
+		t.Fatalf("expected max effort to display as Max, texts=%v", r.ui.Texts())
+	}
+	capture("model-selector-dark-max.png")
+
+	// Verify max slider track stays strictly neutral monochrome (no lavender/purple tint).
+	img := r.ui.Image()
+	for y := int(sliderRect.Y) + 3; y < int(sliderRect.Y+sliderRect.H)-3 && y < img.Bounds().Max.Y; y++ {
+		for x := int(sliderRect.X) + 4; x < int(sliderRect.X+sliderRect.W)-4 && x < img.Bounds().Max.X; x++ {
+			c := color.RGBAModel.Convert(img.At(x, y)).(color.RGBA)
+			if int(c.B)-int(c.G) > 10 || int(c.R)-int(c.G) > 10 {
+				t.Fatalf("expected neutral monochrome slider track at (%d,%d), got %+v", x, y, c)
+			}
+		}
+	}
+
+	// Add enough models so the expanded list scrolls and shows the scrollbar mounted on the popover edge.
+	for i := 0; i < 8; i++ {
+		r.d.models = append(r.d.models, model.Model{
+			ID:        fmt.Sprintf("provider/extra-model-%d", i),
+			Name:      fmt.Sprintf("Extra Model %d", i),
+			Provider:  "anthropic",
+			Available: true,
+		})
+	}
+	// Click centered ghost button -> verify progressive upward accordion expansion at fixed width.
+	click(t, r.ui, "展开模型列表")
+	r.ui.Advance(300 * time.Millisecond)
+	r.ui.Frame()
+	headerExpanded, ok := r.ui.Find("收起模型列表")
+	if !ok {
+		t.Fatal("toggle button missing when expanded")
+	}
+	if headerExpanded.Y >= headerFolded.Y {
+		t.Fatalf("expected expanded model list to grow upward: foldedY=%.1f expandedY=%.1f",
+			headerFolded.Y, headerExpanded.Y)
+	}
+	if d := (headerExpanded.X + headerExpanded.W/2) - headerCenter; d < -3 || d > 3 {
+		t.Fatalf("accordion width shifted horizontally: foldedCenter=%.1f expandedCenter=%.1f",
+			headerCenter, headerExpanded.X+headerExpanded.W/2)
+	}
+	// Hover over the scroll area so the scrollbar renders in screenshots.
+	if listItem, ok := r.ui.Find("切换至 fake"); ok {
+		r.ui.Move(listItem.X+listItem.W/2, listItem.Y+listItem.H/2)
+		r.ui.Frame()
+	}
+	capture("model-selector-dark-expanded.png")
+
+	// Also capture light theme expanded + folded max for visual review.
+	r.d.preferences.Theme = "light"
+	r.ui.Frame()
+	capture("model-selector-light-expanded.png")
+
+	// Pick a model -> folds back down into effort selector automatically.
+	click(t, r.ui, "切换至 anthropic/claude-sonnet-4-6")
+	r.settle()
+	r.ui.Advance(320 * time.Millisecond)
+	r.ui.Frame()
+	if !r.d.modelOpen || r.d.modelListOpen {
+		t.Fatalf("expected accordion folded back after choosing model: open=%v listOpen=%v", r.d.modelOpen, r.d.modelListOpen)
+	}
+	capture("model-selector-light-max.png")
 }

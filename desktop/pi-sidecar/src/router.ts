@@ -39,6 +39,7 @@ import {
 } from "./protocol.js";
 import {
 	branchEntriesToDetail,
+	extractUserText,
 	extractToolText,
 	formatModelKey,
 	normalizeToolArgs,
@@ -89,10 +90,12 @@ const MAX_ATTACHMENT_BYTES = 24_000_000;
 const ATTACHMENT_LIMIT_MESSAGE = "最多 10 个附件，总大小不能超过 24 MB";
 
 const BUILTIN_COMMANDS: CommandInfo[] = [
+	{ name: "tree", usage: "/tree", summary: "浏览会话树", source: "builtin" },
+	{ name: "settings", usage: "/settings", summary: "打开设置", source: "builtin" },
 	{ name: "new", usage: "/new", summary: "新建会话", source: "builtin" },
 	{ name: "compact", usage: "/compact [说明]", summary: "压缩当前上下文", source: "builtin" },
 	{ name: "model", usage: "/model [provider/id]", summary: "切换当前模型", source: "builtin" },
-	{ name: "thinking", usage: "/thinking <off|minimal|low|medium|high|xhigh>", summary: "调整思考强度", source: "builtin" },
+	{ name: "thinking", usage: "/thinking <level>", summary: "调整思考强度", source: "builtin" },
 	{ name: "steer", usage: "/steer <消息>", summary: "运行中插入引导消息（立即纠偏）", source: "builtin" },
 	{ name: "follow", usage: "/follow <消息>", summary: "排队后续消息（回合结束后发送）", source: "builtin" },
 	{ name: "queue", usage: "/queue [clear]", summary: "查看或清空消息队列", source: "builtin" },
@@ -230,6 +233,55 @@ export class PiRouter {
 				return this.cmdPinSession(asString(params.sessionId) || sessionId, Boolean(params.pinned));
 			case "forkSession":
 				return this.cmdForkSession(clientKey, workspace, sessionId, asString(params.entryId));
+			case "getSessionTree": {
+				const slot = await this.ensureSlot(clientKey, workspace, sessionId || undefined, false, parentRef);
+				const sm = slot.session.sessionManager;
+				type TreeNode = ReturnType<typeof sm.getTree>[number];
+				const nodes: { id: string; depth: number; role: string; label: string; active: boolean }[] = [];
+				const hidden = new Set(["usage", "label", "context_edit", "custom", "model_change", "thinking_level_change", "session_info"]);
+				const activePath = new Set(sm.getBranch().map((entry) => entry.id));
+				let leafId = sm.getLeafId() ?? "";
+				const visibleChildren = (branch: TreeNode[]): TreeNode[] => {
+					const visible: TreeNode[] = [];
+					const pending = branch.slice().reverse();
+					while (pending.length > 0) {
+						const node = pending.pop()!;
+						if (hidden.has(node.entry.type)) {
+							for (let i = node.children.length - 1; i >= 0; i--) pending.push(node.children[i]!);
+						} else {
+							visible.push(node);
+						}
+					}
+					return visible;
+				};
+				const pending: { node: TreeNode; depth: number; indent: boolean }[] = [];
+				const pushBranch = (branch: TreeNode[], depth: number, indent: boolean) => {
+					branch.sort((a, b) => Number(activePath.has(b.entry.id)) - Number(activePath.has(a.entry.id)));
+					for (let i = branch.length - 1; i >= 0; i--) {
+						pending.push({ node: branch[i]!, depth, indent: indent && i === 0 });
+					}
+				};
+				pushBranch(visibleChildren(sm.getTree()), 0, false);
+				while (pending.length > 0) {
+					const { node, depth, indent } = pending.pop()!;
+					const entry = node.entry;
+					const children = visibleChildren(node.children);
+					const message = entry.type === "message" ? entry.message : undefined;
+					const role = message?.role ?? entry.type;
+					const text = (message && "content" in message ? extractUserText(message.content) : "").trim().split(/\r?\n/, 1)[0];
+					const active = activePath.has(entry.id);
+					if (message?.role === "assistant" && !active && !text && message.stopReason !== "aborted" && !message.errorMessage) {
+						pushBranch(children, depth, indent);
+						continue;
+					}
+					if (active) leafId = entry.id;
+					nodes.push({ id: entry.id, depth, role, label: (node.label || text).slice(0, 180), active });
+					const fork = children.length > 1;
+					pushBranch(children, depth + (fork || indent ? 1 : 0), fork);
+				}
+				return { nodes, leafId };
+			}
+			case "switchTree":
 			case "navigateTree":
 				return this.cmdNavigateTree(
 					clientKey,
@@ -237,6 +289,7 @@ export class PiRouter {
 					sessionId,
 					asString(params.entryId),
 					Boolean(params.summarize),
+					method === "navigateTree",
 					parentRef,
 				);
 			case "getState":
@@ -274,7 +327,7 @@ export class PiRouter {
 			case "logoutProvider":
 				return this.cmdLogoutProvider(clientKey, workspace, asString(params.providerId));
 			case "reloadResources":
-				return this.cmdReloadResources(clientKey, workspace, sessionId);
+				return this.cmdReloadResources(clientKey, workspace, sessionId, parentRef);
 			case "respondExtensionUI":
 				return this.cmdRespondExtensionUI(params);
 			case "importAttachments":
@@ -833,17 +886,7 @@ export class PiRouter {
 
 		switch (event.type) {
 			case "agent_start": {
-				if (!slot.runId) {
-					slot.runId = `run-${++this.runSeq}`;
-					slot.runStartedAt = Date.now();
-					slot.aborted = false;
-					this.emitEvent({
-						event: "run_started",
-						clientKey,
-						sessionId,
-						runId: slot.runId,
-					});
-				}
+				if (!slot.runId) this.startRun(slot);
 				break;
 			}
 			case "turn_start": {
@@ -1106,11 +1149,12 @@ export class PiRouter {
 		if (slot) {
 			const runner = slot.session.extensionRunner;
 			for (const cmd of runner.getRegisteredCommands()) {
-				if (seen.has(cmd.name)) continue;
-				seen.add(cmd.name);
+				const name = cmd.invocationName;
+				if (seen.has(name)) continue;
+				seen.add(name);
 				cmds.push({
-					name: cmd.name,
-					usage: `/${cmd.name}`,
+					name,
+					usage: `/${name}`,
 					summary: cmd.description || "Pi 扩展命令",
 					source: "extension",
 				});
@@ -1125,7 +1169,7 @@ export class PiRouter {
 					source: "prompt",
 				});
 			}
-			const { skills } = slot.resourceLoader.getSkills();
+			const skills = slot.session.settingsManager.getEnableSkillCommands() ? slot.resourceLoader.getSkills().skills : [];
 			for (const skill of skills) {
 				const name = `skill:${skill.name}`;
 				if (seen.has(name)) continue;
@@ -1272,8 +1316,10 @@ export class PiRouter {
 			model: modelKey,
 			provider: model?.provider ?? "",
 			activeModel: modelKey,
+			defaultEffort: session.settingsManager.getDefaultThinkingLevel() ?? "off",
 			effort: session.thinkingLevel,
-			availableEfforts: session.getAvailableThinkingLevels(),
+			availableEfforts: model ? session.getAvailableThinkingLevels() : [],
+			commands: this.buildCommands(slot),
 			steeringMode: session.steeringMode,
 			followUpMode: session.followUpMode,
 			autoCompaction: session.autoCompactionEnabled,
@@ -1317,7 +1363,6 @@ export class PiRouter {
 			agentDir: this.agentDir,
 			defaultProvider: settings.getDefaultProvider() ?? "",
 			defaultModel: settings.getDefaultModel() ?? "",
-			defaultThinkingLevel: settings.getDefaultThinkingLevel() ?? "off",
 			autoCompaction: settings.getCompactionEnabled(),
 			steeringMode: settings.getSteeringMode(),
 			followUpMode: settings.getFollowUpMode(),
@@ -1352,6 +1397,10 @@ export class PiRouter {
 
 	private async cmdGetSession(clientKey: string, workspace: string, sessionId: string): Promise<SessionDetail> {
 		const slot = await this.ensureSlot(clientKey, workspace, sessionId || undefined);
+		return this.buildSessionDetail(slot);
+	}
+
+	private buildSessionDetail(slot: SessionSlot): SessionDetail {
 		const sm = slot.session.sessionManager;
 		const entries = sm.getBranch();
 		const header = sm.getHeader();
@@ -1378,7 +1427,7 @@ export class PiRouter {
 		const summary: SessionSummary = {
 			session_id: sid,
 			title: name || firstUser.split(/\r?\n/)[0]?.trim().slice(0, 72) || "新建任务",
-			workspace: sm.getCwd() || workspace,
+			workspace: sm.getCwd() || slot.workspace,
 			provider: model?.provider ?? "",
 			model: model ? formatModelKey(model.provider, model.id) : "",
 			status: slot.session.isStreaming ? "running" : "idle",
@@ -1516,6 +1565,7 @@ export class PiRouter {
 		sessionId: string,
 		entryId: string,
 		summarize: boolean,
+		editOnly: boolean,
 		parentRef?: { clientKey: string; sessionId: string },
 	) {
 		return this.withSlotLock(clientKey, async () => {
@@ -1524,8 +1574,8 @@ export class PiRouter {
 				throw new Error("当前会话正在运行，结束后才能编辑并重发");
 			}
 			const sm = slot.session.sessionManager;
-			const target = sm.getBranch().find((entry) => entry.id === entryId);
-			if (target?.type !== "message" || target.message.role !== "user") {
+			const target = editOnly ? sm.getBranch().find((entry) => entry.id === entryId) : sm.getEntry(entryId);
+			if (!target || (editOnly && (target.type !== "message" || target.message.role !== "user"))) {
 				throw new Error("找不到可回退的消息节点");
 			}
 			const result = await slot.session.navigateTree(target.id, { summarize });
@@ -1537,6 +1587,7 @@ export class PiRouter {
 				cancelled: result.cancelled,
 				leafId: sm.getLeafId() ?? "",
 				editorText: result.editorText ?? "",
+				detail: editOnly || result.cancelled ? undefined : this.buildSessionDetail(slot),
 				state: this.buildState(slot),
 			};
 		});
@@ -1589,7 +1640,10 @@ export class PiRouter {
 		parentRef?: { clientKey: string; sessionId: string },
 	): Promise<SessionState> {
 		const slot = await this.ensureSlot(clientKey, workspace, sessionId || undefined, false, parentRef);
-		slot.session.setThinkingLevel(level as ThinkingLevel, { persist: persist && !slot.ephemeral });
+		const levels = slot.session.model ? slot.session.getAvailableThinkingLevels() : [];
+		const selected = levels.find((candidate) => candidate.toLowerCase() === level.trim().toLowerCase());
+		if (!selected) throw new Error(`不支持的思考强度 ${level}。可用档位：${levels.join(", ") || "无"}`);
+		slot.session.setThinkingLevel(selected, { persist: persist && !slot.ephemeral });
 		return this.buildState(slot);
 	}
 
@@ -1704,8 +1758,12 @@ export class PiRouter {
 				Boolean(params.ephemeral),
 				parentRef,
 			);
-			if (s.ephemeral) {
-				s.ephemeralTurns++;
+			if (!params.literal && text.startsWith("/")) {
+				const name = text.split(/\s+/, 1)[0]!.slice(1);
+				const command = this.buildCommands(s).find((candidate) => candidate.name === name);
+				if (command?.source !== "prompt" && command?.source !== "skill") {
+					throw new Error(`当前会话不支持该提示词命令：/${name}`);
+				}
 			}
 			const requestedModel = asString(params.model);
 			if (requestedModel) {
@@ -1719,6 +1777,11 @@ export class PiRouter {
 					}
 				}
 			}
+			const requestedEffort = asString(params.effort);
+			if (s.ephemeral && requestedEffort && s.session.model) {
+				const selected = s.session.getAvailableThinkingLevels().find((level) => level === requestedEffort);
+				if (selected && selected !== s.session.thinkingLevel) s.session.setThinkingLevel(selected, { persist: false });
+			}
 			if (this.slots.get(clientKey) !== s) {
 				throw new Error("会话已关闭");
 			}
@@ -1726,45 +1789,55 @@ export class PiRouter {
 		});
 
 		const images = this.loadImagesFromAttachments(params.attachments, slot);
+		return this.submitPrompt(slot, text, !params.literal, images, asString(params.userItemId));
+	}
+
+	private startRun(slot: SessionSlot): string {
 		const runId = `run-${++this.runSeq}`;
-		const userItemId = asString(params.userItemId);
 		slot.runId = runId;
 		slot.runStartedAt = Date.now();
 		slot.aborted = false;
+		this.emitEvent({ event: "run_started", clientKey: slot.clientKey, sessionId: slot.session.sessionId, runId });
+		return runId;
+	}
 
-		this.emitEvent({
-			event: "run_started",
-			clientKey: slot.clientKey,
-			sessionId: slot.session.sessionId,
-			runId,
-		});
-
-		void slot.session
-			.prompt(text, {
+	private submitPrompt(
+		slot: SessionSlot,
+		text: string,
+		expandPromptTemplates: boolean,
+		images: ImageContent[] = [],
+		userItemId = "",
+		streamingBehavior?: "steer" | "followUp",
+	) {
+		return new Promise<{ disposition: string; sessionId: string; runId: string }>((resolve, reject) => {
+			let accepted = false;
+			let runId = "";
+			void slot.session.prompt(text, {
 				images: images.length > 0 ? images : undefined,
-				expandPromptTemplates: true,
+				expandPromptTemplates,
+				streamingBehavior,
 				preflightResult: (disposition) => {
-					if (disposition === "started" && slot.runId === runId) slot.userItemId = userItemId;
+					accepted = true;
+					if (disposition === "started") {
+						if (slot.ephemeral) slot.ephemeralTurns++;
+						slot.userItemId = userItemId;
+						runId = this.startRun(slot);
+					}
+					resolve({ disposition, sessionId: slot.session.sessionId, runId });
 				},
-			})
-			.catch((err) => {
-				const failedRunId = slot.runId || runId;
-				slot.runId = "";
-				slot.userItemId = undefined;
-				this.emitEvent({
-					event: "run_error",
-					clientKey: slot.clientKey,
-					sessionId: slot.session.sessionId,
-					runId: failedRunId,
-					error: errorMessage(err),
-					result: { exit_reason: "provider_error", error: errorMessage(err) },
-				});
+			}).catch((err) => {
+				if (!accepted) {
+					reject(err);
+				} else if (runId && slot.runId === runId) {
+					slot.runId = "";
+					slot.userItemId = undefined;
+					this.emitEvent({
+						event: "run_error", clientKey: slot.clientKey, sessionId: slot.session.sessionId, runId,
+						error: errorMessage(err), result: { exit_reason: "provider_error", error: errorMessage(err) },
+					});
+				}
 			});
-
-		return {
-			sessionId: slot.session.sessionId,
-			runId,
-		};
+		});
 	}
 
 	private async cmdEnqueuePrompt(
@@ -1778,7 +1851,9 @@ export class PiRouter {
 		const mode = asString(params.mode) === "followUp" ? "followUp" : "steer";
 		const slot = await this.ensureSlot(clientKey, workspace, sessionId || undefined);
 		const images = this.loadImagesFromAttachments(params.attachments, slot);
-		if (mode === "followUp") {
+		if (params.literal) {
+			await this.submitPrompt(slot, text, false, images, "", mode);
+		} else if (mode === "followUp") {
 			await slot.session.followUp(text, images.length > 0 ? images : undefined);
 		} else {
 			await slot.session.steer(text, images.length > 0 ? images : undefined);
@@ -1907,37 +1982,11 @@ export class PiRouter {
 				};
 			}
 			default: {
-				// Forward Pi extension commands, skills (/skill:...), and prompt templates directly to session.prompt
-				const runId = `run-${++this.runSeq}`;
-				slot.runId = runId;
-				slot.runStartedAt = Date.now();
-				slot.aborted = false;
-				this.emitEvent({
-					event: "run_started",
-					clientKey: slot.clientKey,
-					sessionId: slot.session.sessionId,
-					runId,
-				});
-				void slot.session
-					.prompt(trimmed, { expandPromptTemplates: true })
-					.catch((err) => {
-						const failedRunId = slot.runId || runId;
-						slot.runId = "";
-						this.emitEvent({
-							event: "run_error",
-							clientKey: slot.clientKey,
-							sessionId: slot.session.sessionId,
-							runId: failedRunId,
-							error: errorMessage(err),
-							result: { exit_reason: "provider_error", error: errorMessage(err) },
-						});
-					});
-				return {
-					action: "started",
-					message: "",
-					sessionId: slot.session.sessionId,
-					state: this.buildState(slot),
-				};
+				const name = (parts[0] || "").slice(1);
+				const command = this.buildCommands(slot).find((candidate) => candidate.name === name);
+				if (command?.source !== "extension" && command?.source !== "prompt" && command?.source !== "skill") return { action: "unknown" };
+				const result = await this.submitPrompt(slot, arg ? `/${name} ${arg}` : `/${name}`, true);
+				return { action: result.disposition, sessionId: result.sessionId, runId: result.runId };
 			}
 		}
 	}
@@ -2100,8 +2149,8 @@ export class PiRouter {
 		return this.getPiConfig(clientKey, workspace);
 	}
 
-	private async cmdReloadResources(clientKey: string, workspace: string, sessionId: string) {
-		const slot = await this.ensureSlot(clientKey, workspace, sessionId || undefined);
+	private async cmdReloadResources(clientKey: string, workspace: string, sessionId: string, parentRef?: { clientKey: string; sessionId: string }) {
+		const slot = await this.ensureSlot(clientKey, workspace, sessionId || undefined, false, parentRef);
 		await slot.session.reload();
 		await this.modelRuntime.refresh({ allowNetwork: false }).catch(() => {});
 		return {

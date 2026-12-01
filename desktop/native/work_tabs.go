@@ -653,6 +653,7 @@ func (d *desktop) ensureSideChat(tab *workTab) *conversation {
 		}
 		st.Model = mainConv.State.Model
 		st.Effort = mainConv.State.Effort
+		st.Commands = mainConv.State.Commands
 		st.Branch = mainConv.State.Branch
 		st.ContextWindow = mainConv.State.ContextWindow
 	}
@@ -672,6 +673,9 @@ func (d *desktop) ensureSideChat(tab *workTab) *conversation {
 	chat.Loaded = true
 	d.sideChats[key] = chat
 	tab.ChatKey = key
+	if d.client != nil {
+		d.refreshState(chat)
+	}
 	return chat
 }
 
@@ -679,8 +683,10 @@ func (d *desktop) resetSideChat(chat *conversation) {
 	if chat == nil || chat.Loading {
 		return
 	}
+	chat.stateVersion++
 	chat.Items = nil
 	chat.clearEditing()
+	chat.resetCommandState()
 	chat.History = nil
 	chat.HistoryCount = 0
 	chat.Error = ""

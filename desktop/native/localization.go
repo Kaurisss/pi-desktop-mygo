@@ -950,4 +950,19 @@ Agent bridge 不可用|Agent bridge unavailable
 展开或收起思考内容|Toggle detailed thoughts
 回复预留|Response reserve
 剩余额度|Remaining
+极低|Minimal
+极高|XHigh
+展开模型列表|Expand model list
+收起模型列表|Collapse model list
+当前会话 %s|Current session %s
+全局默认 %s|Global default %s
+当前操作结束后才能切换会话分支|Wait for the current operation to finish before switching branches
+会话树|Conversation tree
+搜索会话节点|Search conversation nodes
+没有会话节点|No conversation nodes
+会话节点|Conversation nodes
+切换分支|Switch branch
+请从侧边栏打开历史会话|Open a previous conversation from the sidebar
+未找到命令 %s|Command not found: %s
+按文字发送|Send as text
 `

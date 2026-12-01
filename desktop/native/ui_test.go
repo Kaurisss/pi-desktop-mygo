@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"math"
 	"strings"
 	"testing"
 	"time"
@@ -300,35 +299,28 @@ func TestAttachmentsImportRemoveQueueAndCapabilityGate(t *testing.T) {
 }
 
 func TestEffortSliderPointerKeyboardAndDisabled(t *testing.T) {
-	value, supported, commits := "off", true, 0
+	value, commits := "off", 0
+	available := []string{"off", "minimal", "low", "medium", "high", "xhigh"}
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).Width(320).Padding(8).Children(func() {
-			effortSlider(c, colors(false), value, supported, func(next string) { value = next; commits++ })
+			effortSlider(c, colors(false), value, available, func(next string) { value = next; commits++ })
 		})
 	}, 360, 150)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	if !tt.HasText("Faster") || !tt.HasText("Smarter") {
+		t.Fatal("Faster/Smarter labels missing above effort slider")
+	}
 	rect, ok := tt.Find("思考强度滑条")
 	if !ok {
 		t.Fatal("slider missing")
 	}
-	for i, option := range effortOptions {
-		btn, ok := tt.Find("思考强度：" + option.Label)
-		if !ok {
-			t.Fatalf("effort button %q missing", option.Label)
-		}
-		wantCenter := rect.X + rect.W*(2*float32(i)+1)/(2*float32(len(effortOptions)))
-		gotCenter := btn.X + btn.W/2
-		if math.Abs(float64(gotCenter-wantCenter)) > 0.5 {
-			t.Fatalf("effort label %q center = %.2f, want %.2f", option.Label, gotCenter, wantCenter)
-		}
-	}
 	y := rect.Y + rect.H/2
-	tt.Press(rect.X+12, y)
-	tt.Move(rect.X+rect.W-12, y)
+	tt.Press(rect.X+11, y)
+	tt.Move(rect.X+rect.W-11, y)
 	if commits != 0 {
 		t.Fatal("drag sent intermediate bridge updates")
 	}
-	tt.Release(rect.X+rect.W-12, y)
+	tt.Release(rect.X+rect.W-11, y)
 	if value != "xhigh" || commits != 1 {
 		t.Fatalf("drag result %s, commits %d", value, commits)
 	}
@@ -336,13 +328,20 @@ func TestEffortSliderPointerKeyboardAndDisabled(t *testing.T) {
 	if value != "high" {
 		t.Fatalf("arrow key stepped to %s, want high", value)
 	}
-	click(t, tt, "思考强度：中")
+	// Click directly on stop index 3 ("medium") along the padded track span.
+	midX := rect.X + 12 + (rect.W-24)*3/5
+	tt.Press(midX, y)
+	tt.Release(midX, y)
 	if value != "medium" {
-		t.Fatal("tick alternative did not apply")
+		t.Fatalf("track click resulted in %s, want medium", value)
 	}
-	supported = false
+	available = []string{"off"}
 	tt.Frame()
-	click(t, tt, "思考强度：极高")
+	if !tt.HasText("选择支持思考强度的模型后可调整") {
+		t.Fatal("disabled slider did not show unsupported hint")
+	}
+	tt.Press(rect.X+rect.W-12, y)
+	tt.Release(rect.X+rect.W-12, y)
 	if value != "medium" {
 		t.Fatal("disabled slider changed effort")
 	}
@@ -350,24 +349,47 @@ func TestEffortSliderPointerKeyboardAndDisabled(t *testing.T) {
 
 func TestModelMenuKeepsEffortAvailableAfterSwitch(t *testing.T) {
 	r := newTestRig(t, "model-menu")
+	if !r.ui.HasText("Faster") || !r.ui.HasText("Smarter") {
+		t.Fatal("model menu should open folded on the effort panel with Faster/Smarter labels")
+	}
+	if _, ok := r.ui.Find("思考强度滑条"); !ok {
+		t.Fatal("effort slider missing on folded model menu")
+	}
+	// Click the centered model name ghost button to expand the model list upward.
+	click(t, r.ui, "展开模型列表")
+	r.ui.Frame()
 	click(t, r.ui, "切换至 fake")
 	r.settle()
 	if r.d.current().State.Model != "fake" {
 		t.Fatal("model switch to fake failed")
 	}
-	click(t, r.ui, "切换模型")
+	// Selecting a model folds the popover back to the effort panel rather than closing it.
+	if !r.d.modelOpen || r.d.modelListOpen {
+		t.Fatalf("expected popover open & folded after selecting model, got open=%v listOpen=%v", r.d.modelOpen, r.d.modelListOpen)
+	}
 	r.ui.Frame()
 	if !r.ui.HasText("不可用") {
-		t.Fatal("unsupported model effort not disabled")
+		t.Fatal("unsupported model effort not disabled after folding back")
 	}
+	click(t, r.ui, "展开模型列表")
+	r.ui.Frame()
 	click(t, r.ui, "切换至 anthropic/claude-sonnet-4-6")
 	r.settle()
-	click(t, r.ui, "切换模型")
 	r.ui.Frame()
-	click(t, r.ui, "思考强度：中")
+	if !r.d.modelOpen || r.d.modelListOpen {
+		t.Fatalf("expected popover open & folded after switching back, got open=%v listOpen=%v", r.d.modelOpen, r.d.modelListOpen)
+	}
+	sliderRect, ok := r.ui.Find("思考强度滑条")
+	if !ok {
+		t.Fatal("effort slider did not reappear after selecting supported model")
+	}
+	// Click stop index 3 ("medium") on the 6-stop track.
+	mx, my := sliderRect.X+11+(sliderRect.W-22)*3/5, sliderRect.Y+sliderRect.H/2
+	r.ui.Press(mx, my)
+	r.ui.Release(mx, my)
 	r.settle()
 	if r.d.current().State.Effort != "medium" {
-		t.Fatal("menu effort did not reach bridge")
+		t.Fatalf("menu effort did not reach bridge: got %q", r.d.current().State.Effort)
 	}
 }
 
@@ -380,18 +402,42 @@ func TestModelMenuManyModelsFitsWindow(t *testing.T) {
 			r.d.models = append(r.d.models, model.Model{ID: fmt.Sprintf("model-%d", i), Name: fmt.Sprintf("Model %d", i), Available: true})
 		}
 		click(t, r.ui, "切换模型")
-		for _, label := range []string{"思考强度滑条", "配置 Provider 鉴权与模型"} {
-			rect, ok := r.ui.Find(label)
-			if !ok || rect.W <= 0 || rect.H <= 0 || rect.Y < 0 || rect.Y+rect.H > size[1] {
-				t.Fatalf("%s outside window %+v at %v", label, rect, size)
-			}
+		r.ui.Frame()
+		sliderRect, ok := r.ui.Find("思考强度滑条")
+		if !ok || sliderRect.W <= 0 || sliderRect.H <= 0 || sliderRect.Y < 0 || sliderRect.Y+sliderRect.H > size[1] {
+			t.Fatalf("effort slider outside window %+v at %v", sliderRect, size)
+		}
+		headerFolded, ok := r.ui.Find("展开模型列表")
+		if !ok {
+			t.Fatal("centered model ghost toggle button missing")
+		}
+		click(t, r.ui, "展开模型列表")
+		r.ui.Frame()
+		headerExpanded, ok := r.ui.Find("收起模型列表")
+		if !ok {
+			t.Fatal("expanded model list toggle button missing")
+		}
+		// Header moves upward as the accordion expands upward at fixed width.
+		if headerExpanded.Y >= headerFolded.Y {
+			t.Fatalf("model list did not expand upward: foldedY=%.1f expandedY=%.1f at %v", headerFolded.Y, headerExpanded.Y, size)
+		}
+		manageRect, ok := r.ui.Find("配置 Provider 鉴权与模型")
+		if !ok || manageRect.W <= 0 || manageRect.H <= 0 || manageRect.Y < 0 || manageRect.Y+manageRect.H > size[1] {
+			t.Fatalf("manage button outside window %+v at %v", manageRect, size)
 		}
 		list, _ := r.ui.Find("切换至 fake")
 		r.ui.Scroll(list.X+20, list.Y+10, 0, 1500)
 		click(t, r.ui, "切换至 model-19")
 		r.settle()
+		r.ui.Frame()
 		if r.d.current().State.Model != "model-19" {
 			t.Fatal("last model cannot be selected")
+		}
+		if !r.d.modelOpen || r.d.modelListOpen {
+			t.Fatalf("selecting model should fold back into effort panel: open=%v listOpen=%v", r.d.modelOpen, r.d.modelListOpen)
+		}
+		if _, ok := r.ui.Find("思考强度滑条"); !ok {
+			t.Fatal("effort slider missing after folding back from model list")
 		}
 	}
 }
@@ -512,6 +558,23 @@ func TestSettingsNavigationAndPiTabs(t *testing.T) {
 	r.settle()
 	if !r.ui.HasText("Claude Sonnet 4.6") {
 		t.Fatal("Pi model list missing in model settings")
+	}
+	click(t, r.ui, "Claude Sonnet 4.6")
+	r.settle()
+	if r.d.current().State.Model != "anthropic/claude-sonnet-4-6" {
+		t.Fatal("settings did not switch to the reasoning model")
+	}
+	slider, ok := r.ui.Find("思考强度滑条")
+	if !ok {
+		t.Fatal("model settings missing effort slider")
+	}
+	before := r.d.current().State.DefaultEffort
+	x, y := slider.X+11+(slider.W-22)*4/5, slider.Y+slider.H/2
+	r.ui.Press(x, y)
+	r.ui.Release(x, y)
+	r.settle()
+	if r.d.current().State.DefaultEffort != "high" {
+		t.Fatalf("settings effort did not persist the supported level: before=%s after=%s", before, r.d.current().State.DefaultEffort)
 	}
 	click(t, r.ui, "Provider 鉴权")
 	r.settle()

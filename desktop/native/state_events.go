@@ -144,6 +144,10 @@ func (d *desktop) handleEvent(event bridge.Event) {
 			d.error(v, errors.New(event.Error))
 		}
 	case "run_started":
+		v.stateVersion++
+		if v.StartedAt.IsZero() {
+			v.StartedAt = time.Now()
+		}
 		v.State.RunID = event.RunID
 		v.AwaitingRun = false
 		v.Busy = true
@@ -441,7 +445,7 @@ func (d *desktop) finish(v *conversation, event bridge.Event) {
 		if reason == "" {
 			reason = result.ExitReason
 		}
-		v.append(&model.FeedItem{ID: fmt.Sprint("pause-", d.next.Add(1)), Kind: "notice", Tone: "warning", Text: "任务已暂停：" + reason + "。可输入 /continue 继续"})
+		v.append(&model.FeedItem{ID: fmt.Sprint("pause-", d.next.Add(1)), Kind: "notice", Tone: "warning", Text: "任务已暂停：" + reason})
 	}
 	isSideChat := v.isSideChat()
 	if !event.Fatal {
@@ -460,7 +464,7 @@ func (d *desktop) finish(v *conversation, event bridge.Event) {
 	if !d.messageQueue && ok && !cancelled && len(v.Queue) > 0 {
 		next := v.Queue[0]
 		v.Queue = v.Queue[1:]
-		d.sendAttached(next.Text, v, next.Attachments)
+		d.sendAttachedWithLiteral(next.Text, v, next.Attachments, next.Literal)
 	}
 }
 

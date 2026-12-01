@@ -50,6 +50,7 @@ type changeDiffEntry struct {
 type queuedPrompt struct {
 	ID          string `json:"id"`
 	Mode        string `json:"mode"`
+	Literal     bool
 	Text        string
 	Attachments []model.Attachment
 }
@@ -109,9 +110,13 @@ type conversation struct {
 	WorkTabIndex                  int
 	ParentKey                     string
 	SideModelOpen                 bool
+	SideModelListOpen             bool
 	SideContextOpen               bool
 	SideFocusPrompt               bool
+	SlashPending                  bool
+	UnknownCommand                string
 	EditingItemID                 string
+	EditingEntryID                string
 	EditingDraft                  string
 	EditingAttachments            []model.Attachment
 	EditingFocus                  bool
@@ -120,10 +125,16 @@ type conversation struct {
 
 func (v *conversation) clearEditing() {
 	v.EditingItemID = ""
+	v.EditingEntryID = ""
 	v.EditingDraft = ""
 	v.EditingAttachments = nil
 	v.EditingFocus = false
 	v.EditingSubmitting = false
+}
+
+func (v *conversation) resetCommandState() {
+	v.SlashPending = false
+	v.UnknownCommand = ""
 }
 
 func isSideChatKey(key string) bool {
@@ -155,7 +166,6 @@ type desktop struct {
 	active                                 string
 	sessions                               []model.Session
 	models                                 []model.Model
-	commands                               []model.Command
 	piConfig                               model.PiConfig
 	client                                 requester
 	files                                  fileService
@@ -181,6 +191,7 @@ type desktop struct {
 	winPrefix                              string
 	openNewWindow                          func(string)
 	modal                                  string
+	tree                                   *sessionTreePicker
 	paletteQuery                           string
 	paletteIndex                           int
 	renameID, renameText, deleteID         string
@@ -200,6 +211,7 @@ type desktop struct {
 	folders                                map[string]bool
 	preview                                *previewState
 	contextOpen, modelOpen, permissionOpen bool
+	modelListOpen                          bool
 	modelQuery                             string
 	completion                             *completionState
 	completionKey                          string
@@ -439,6 +451,10 @@ func (d *desktop) send(text string, v *conversation) {
 }
 
 func (d *desktop) sendAttached(text string, v *conversation, attachments []model.Attachment) {
+	d.sendAttachedWithLiteral(text, v, attachments, false)
+}
+
+func (d *desktop) sendAttachedWithLiteral(text string, v *conversation, attachments []model.Attachment, literal bool) {
 	text = strings.TrimSpace(text)
 	if text == "" && len(attachments) > 0 {
 		text = "请分析这些附件"
@@ -446,13 +462,13 @@ func (d *desktop) sendAttached(text string, v *conversation, attachments []model
 	if text == "" {
 		return
 	}
-	if v.Loading || v.EditingSubmitting {
+	if v.Loading {
 		if v.Draft == "" && len(v.Attachments) == 0 {
 			v.Draft, v.Attachments = text, attachments
 		}
 		return
 	}
-	if strings.HasPrefix(text, "/") {
+	if strings.HasPrefix(text, "/") && !literal {
 		if len(attachments) > 0 {
 			v.Error = "附件不能随斜杠命令发送"
 			v.Draft = text
@@ -483,10 +499,10 @@ func (d *desktop) sendAttached(text string, v *conversation, attachments []model
 			if mode != "followUp" {
 				mode = "steer"
 			}
-			d.enqueuePrompt(v, text, mode, attachments)
+			d.enqueuePrompt(v, text, mode, attachments, literal)
 			return
 		}
-		v.Queue = append(v.Queue, queuedPrompt{Text: text, Attachments: attachments})
+		v.Queue = append(v.Queue, queuedPrompt{Text: text, Attachments: attachments, Literal: literal})
 		return
 	}
 	isSideChat := v.isSideChat()
@@ -510,10 +526,14 @@ func (d *desktop) sendAttached(text string, v *conversation, attachments []model
 	v.append(user,
 		&model.FeedItem{ID: fmt.Sprint("thinking-", d.next.Add(1)), Kind: "thinking", Text: "正在思考", StartedAt: v.StartedAt})
 	var result struct {
-		SessionID string `json:"sessionId"`
-		RunID     string `json:"runId"`
+		SessionID   string `json:"sessionId"`
+		RunID       string `json:"runId"`
+		Disposition string `json:"disposition"`
 	}
 	sendParams := map[string]any{"text": text, "model": v.State.Model, "attachments": attachments, "asyncStart": true, "userItemId": user.ID}
+	if literal {
+		sendParams["literal"] = true
+	}
 	if isSideChat {
 		sendParams["ephemeral"] = true
 	}
@@ -521,19 +541,27 @@ func (d *desktop) sendAttached(text string, v *conversation, attachments []model
 		if generation != v.sendGeneration {
 			return
 		}
-		rollback := func(err error) {
-			v.Busy = false
-			v.StartedAt = time.Time{}
-			v.removeThinking()
+		removePendingUser := func() {
 			v.Items = slices.DeleteFunc(v.Items, func(item *model.FeedItem) bool { return item == user })
 			v.rebuildRows()
+		}
+		resetPendingRun := func() {
+			v.Busy, v.AwaitingRun, v.CancelPending = false, false, false
+			v.StartedAt = time.Time{}
+			v.removeThinking()
+		}
+		rollback := func(err error) {
+			resetPendingRun()
+			removePendingUser()
 			if v.Draft == "" && len(v.Attachments) == 0 {
 				v.Draft = text
 				v.Attachments = attachments
+				if literal {
+					v.UnknownCommand = text
+				}
 			} else {
-				v.Queue = append([]queuedPrompt{{Text: text, Attachments: attachments}}, v.Queue...)
+				v.Queue = append([]queuedPrompt{{Text: text, Attachments: attachments, Literal: literal}}, v.Queue...)
 			}
-			v.AwaitingRun = false
 			d.error(v, err)
 		}
 		if err != nil {
@@ -571,6 +599,14 @@ func (d *desktop) sendAttached(text string, v *conversation, attachments []model
 			return
 		}
 		v.SessionID = result.SessionID
+		if result.Disposition == "handled" {
+			// An input hook can start its own run before replying.
+			if v.AwaitingRun {
+				resetPendingRun()
+			}
+			removePendingUser()
+			return
+		}
 		v.State.RunID = result.RunID
 		v.AwaitingRun = false
 		if !isSideChat {
@@ -580,6 +616,10 @@ func (d *desktop) sendAttached(text string, v *conversation, attachments []model
 }
 
 func (d *desktop) submit() {
+	d.submitDraft(false)
+}
+
+func (d *desktop) submitDraft(literal bool) {
 	v := d.current()
 	if v.Uploading || v.Loading || v.EditingSubmitting {
 		return
@@ -591,23 +631,27 @@ func (d *desktop) submit() {
 	}
 	text := v.Draft
 	attachments := slices.Clone(v.Attachments)
-	if strings.TrimSpace(text) == "" && len(attachments) == 0 && len(v.Queue) > 0 && !v.Busy {
+	if !literal && strings.TrimSpace(text) == "" && len(attachments) == 0 && len(v.Queue) > 0 && !v.Busy {
 		if d.messageQueue {
 			d.request(v, "resumeQueue", nil, nil, func(err error) { d.error(v, err); d.refreshServerQueue(v) })
 			return
 		}
 		text = v.Queue[0].Text
 		attachments = v.Queue[0].Attachments
+		literal = v.Queue[0].Literal
 		v.Queue = v.Queue[1:]
 	}
 	if strings.TrimSpace(text) == "" && len(attachments) == 0 {
 		return
 	}
+	if !literal {
+		v.UnknownCommand = ""
+	}
 	v.Draft = ""
 	v.Attachments = nil
 	d.completion = nil
 	d.historyIndex = -1
-	d.sendAttached(text, v, attachments)
+	d.sendAttachedWithLiteral(text, v, attachments, literal)
 }
 
 func (d *desktop) cancel(v *conversation) {
@@ -678,7 +722,7 @@ func (d *desktop) slash(text string, v *conversation) {
 		if command[0] == "/follow" {
 			mode = "followUp"
 		}
-		d.enqueuePrompt(v, strings.TrimSpace(strings.TrimPrefix(text, command[0])), mode, nil)
+		d.enqueuePrompt(v, strings.TrimSpace(strings.TrimPrefix(text, command[0])), mode, nil, false)
 		return
 	case "/queue":
 		if len(command) == 2 && (command[1] == "clear" || command[1] == "cancel") {
@@ -691,6 +735,7 @@ func (d *desktop) slash(text string, v *conversation) {
 		v.Items = nil
 		v.History = nil
 		v.HistoryCount = 0
+		v.UnknownCommand = ""
 		v.rebuildRows()
 		return
 	case "/new", "/clear":
@@ -702,24 +747,34 @@ func (d *desktop) slash(text string, v *conversation) {
 			d.resetSideChat(v)
 			return
 		}
+		v.UnknownCommand = ""
 		d.newSession(v.Workspace)
 		return
 	case "/sessions":
 		d.modal = "palette"
 		d.paletteQuery = ""
 		return
+	case "/settings":
+		d.openSettings("general")
+		return
 	case "/resume":
-		if len(command) == 1 {
-			d.modal = "palette"
-			d.paletteQuery = ""
+		v.Error = tr("请从侧边栏打开历史会话")
+		return
+	case "/tree":
+		if len(command) != 1 {
+			v.Error = command[0] + " 不接受参数"
 			return
 		}
+		d.openSessionTree(v)
+		return
 	case "/model":
 		if len(command) == 1 {
 			if v.isSideChat() {
 				v.SideModelOpen = true
+				v.SideModelListOpen = true
 			} else {
 				d.modelOpen = true
+				d.modelListOpen = true
 			}
 			return
 		}
@@ -727,14 +782,16 @@ func (d *desktop) slash(text string, v *conversation) {
 		if len(command) == 1 {
 			if v.isSideChat() {
 				v.SideModelOpen = true
+				v.SideModelListOpen = false
 			} else {
 				d.modelOpen = true
+				d.modelListOpen = false
 			}
 			return
 		}
 	case "/help":
 		var text strings.Builder
-		for _, cmd := range d.commands {
+		for _, cmd := range v.State.Commands {
 			fmt.Fprintf(&text, "%s  %s\n", cmd.Usage, cmd.Summary)
 		}
 		v.append(&model.FeedItem{ID: fmt.Sprint("help-", d.next.Add(1)), Kind: "notice", Text: text.String()})
@@ -753,32 +810,41 @@ func (d *desktop) slash(text string, v *conversation) {
 		State     *model.State `json:"state"`
 	}
 	continuing := command[0] == "/continue" && !v.Busy
-	if command[0] == "/resume" {
-		d.navigationVersion++
-	}
-	navigation := d.navigationVersion
 	if continuing {
 		v.AwaitingRun = true
 		v.Busy = true
 		v.CancelPending = false
 		v.StartedAt = time.Now()
 	}
+	v.stateVersion++
+	version := v.stateVersion
+	v.SlashPending = true
 	d.request(v, "runSlash", map[string]any{"text": text}, &result, func(err error) {
+		v.SlashPending = false
+		stale := version != v.stateVersion
 		if err != nil {
 			if continuing {
 				v.Busy = false
 				v.StartedAt = time.Time{}
 			}
+			if v.Draft == "" && len(v.Attachments) == 0 {
+				v.Draft = text
+			}
 			d.error(v, err)
 			return
 		}
-		if result.State != nil {
+		if result.State != nil && !stale {
 			v.State = *result.State
 		}
 		if result.Message != "" {
 			v.append(&model.FeedItem{ID: fmt.Sprint("slash-", d.next.Add(1)), Kind: "notice", Text: result.Message})
 		}
 		switch result.Action {
+		case "unknown":
+			if !stale && v.Draft == "" && len(v.Attachments) == 0 {
+				v.Draft = text
+				v.UnknownCommand = text
+			}
 		case "new":
 			if v.isSideChat() {
 				d.resetSideChat(v)
@@ -794,7 +860,7 @@ func (d *desktop) slash(text string, v *conversation) {
 			if result.SessionID != "" {
 				v.SessionID = result.SessionID
 			}
-			if result.Action == "started" {
+			if result.Action == "started" && !stale {
 				v.Busy = true
 				v.AwaitingRun = true
 				v.StartedAt = time.Now()
@@ -802,8 +868,10 @@ func (d *desktop) slash(text string, v *conversation) {
 		case "open_model":
 			if v.isSideChat() {
 				v.SideModelOpen = true
+				v.SideModelListOpen = true
 			} else {
 				d.modelOpen = true
+				d.modelListOpen = true
 			}
 		case "renamed":
 			if !v.isSideChat() {
@@ -816,10 +884,6 @@ func (d *desktop) slash(text string, v *conversation) {
 		case "exit":
 			if d.window != nil {
 				mygo.App.Quit()
-			}
-		case "resume":
-			if navigation == d.navigationVersion && d.active == v.Key {
-				d.resumeSession(v, result.SessionID, navigation)
 			}
 		}
 	})
@@ -874,15 +938,13 @@ func (d *desktop) refreshConfiguration() {
 func (d *desktop) reloadPiResources(done func(error)) {
 	v := d.current()
 	var result struct {
-		PiConfig model.PiConfig  `json:"piConfig"`
-		Commands []model.Command `json:"commands"`
-		Models   []model.Model   `json:"models"`
-		State    model.State     `json:"state"`
+		PiConfig model.PiConfig `json:"piConfig"`
+		Models   []model.Model  `json:"models"`
+		State    model.State    `json:"state"`
 	}
 	d.request(v, "reloadResources", nil, &result, func(err error) {
 		if err == nil {
 			d.piConfig = result.PiConfig
-			d.commands = result.Commands
 			d.models = result.Models
 			v.State = result.State
 		} else {

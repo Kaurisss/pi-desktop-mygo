@@ -179,6 +179,8 @@ func (d *desktop) overlays(c *ui.Context, p palette) {
 		panel.Width(640).MaxWidthPercent(90).MaxHeightPercent(90).Padding(0).Radius(13).Clip().Background(p.Elevated).Border(1, p.Border).Shadow(0, 30, 80, -12, ui.RGBA(0, 0, 0, 0.32)).
 			Transition(ui.ElementTransition{Duration: 240 * time.Millisecond, Ease: ui.CubicBezier(0.2, 0.9, 0.25, 1), Enter: &ui.Motion{Scale: 0.96, Opacity: 0}, Exit: &ui.Motion{Scale: 0.98, Opacity: 0}})
 		switch d.modal {
+		case "session-tree":
+			d.sessionTreeView(c, p, panel, &open)
 		case "palette":
 			back.Material(modalBackdrop{p.Overlay.Alpha(0.12)})
 			panel.Width(680).Radius(13).Margin(110, ui.Auto, ui.Auto, ui.Auto)
@@ -245,6 +247,12 @@ func (d *desktop) overlays(c *ui.Context, p palette) {
 		}
 	})
 	if !open {
+		if d.modal == "session-tree" {
+			if !d.tree.Switching {
+				d.closeSessionTree()
+			}
+			return
+		}
 		if d.modal == "rename" {
 			d.renameID = ""
 		}

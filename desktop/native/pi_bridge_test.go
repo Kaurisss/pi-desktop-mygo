@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -288,7 +289,10 @@ func TestPiSidecarEphemeralSideChatInheritsParentContext(t *testing.T) {
 				"api":     "openai-completions",
 				"models": []map[string]any{
 					{"id": "model-a", "name": "Offline Model A", "input": []string{"text", "image"}},
-					{"id": "model-b", "name": "Offline Model B", "input": []string{"text", "image"}},
+					{
+						"id": "model-b", "name": "Offline Model B", "input": []string{"text", "image"}, "reasoning": true,
+						"thinkingLevelMap": map[string]any{"off": nil, "minimal": nil, "medium": nil, "xhigh": "xhigh", "max": "max"},
+					},
 				},
 			},
 		},
@@ -582,6 +586,9 @@ func TestPiSidecarEphemeralSideChatInheritsParentContext(t *testing.T) {
 	}
 	if mainState.Model != "offline-test/model-b" {
 		t.Fatalf("expected sendPrompt to switch session model to offline-test/model-b, got %q", mainState.Model)
+	}
+	if want := []string{"low", "high", "xhigh", "max"}; !slices.Equal(mainState.AvailableEfforts, want) {
+		t.Fatalf("SDK thinking levels after model switch = %v, want %v", mainState.AvailableEfforts, want)
 	}
 
 	var afterCfg model.PiConfig
@@ -923,6 +930,24 @@ func TestPiSidecarNavigateTreeEditAndResend(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	const deepSession = "deep-tree-session"
+	const depth = 6000
+	var transcript bytes.Buffer
+	transcript.Write(bytes.Replace(hHeader, []byte(histSessionID), []byte(deepSession), 1))
+	transcript.WriteByte('\n')
+	parent := "null"
+	for i := 1; i <= depth; i++ {
+		fmt.Fprintf(&transcript, `{"type":"message","id":"m%d","parentId":%s,"timestamp":"2026-11-30T00:00:01.000Z","message":{"role":"user","content":"Saved prompt"}}`+"\n", i, parent)
+		parent = fmt.Sprintf("%q", fmt.Sprintf("m%d", i))
+	}
+	for i := 1; i <= depth; i++ {
+		fmt.Fprintf(&transcript, `{"type":"thinking_level_change","id":"t%d","parentId":%s,"timestamp":"2026-11-30T00:00:01.000Z","thinkingLevel":"off"}`+"\n", i, parent)
+		parent = fmt.Sprintf("%q", fmt.Sprintf("t%d", i))
+	}
+	if err := os.WriteFile(filepath.Join(sessDir, "2026-11-30T00-00-00-000Z_"+deepSession+".jsonl"), transcript.Bytes(), 0644); err != nil {
+		t.Fatal(err)
+	}
+
 	stubBodies := make(chan string, 16)
 	replySeq := 0
 	stubLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -961,6 +986,10 @@ func TestPiSidecarNavigateTreeEditAndResend(t *testing.T) {
 				"api":     "openai-completions",
 				"models": []map[string]any{
 					{"id": "model-a", "name": "Offline Model A", "input": []string{"text", "image"}},
+					{
+						"id": "model-b", "name": "Offline Model B", "input": []string{"text", "image"}, "reasoning": true,
+						"thinkingLevelMap": map[string]any{"off": nil, "minimal": nil, "medium": nil, "xhigh": "xhigh", "max": "max"},
+					},
 				},
 			},
 		},
@@ -976,11 +1005,41 @@ func TestPiSidecarNavigateTreeEditAndResend(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	extensions := filepath.Join(agentDir, "extensions")
+	if err := os.MkdirAll(extensions, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(extensions, "probe.ts"), []byte(`
+export default (pi) => {
+    pi.registerCommand("choose-probe", {
+        description: "Open the probe dialog",
+        handler: async (_args, ctx) => { await ctx.ui.confirm("Probe", "Close this dialog"); },
+    });
+    pi.registerCommand("duplicate-probe", { handler: async () => {} });
+    pi.on("input", async (event) => ({ action: event.text === "intercept this prompt" ? "handled" : "continue" }));
+};
+`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(extensions, "other.ts"), []byte(`
+export default (pi) => {
+    pi.registerCommand("duplicate-probe", { handler: async () => {} });
+};
+`), 0644); err != nil {
+		t.Fatal(err)
+	}
+
 	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
 	events := make(chan bridge.Event, 16)
+	dialogs := make(chan bridge.Event, 1)
+	starts := make(chan bridge.Event, 16)
 	cmd := bridge.Launch(root, filepath.Join(root, "desktop", "native", "resources"), t.TempDir())
 	client, err := bridge.Start(cmd, func(ev bridge.Event) {
 		switch ev.Event {
+		case "extension_ui_request":
+			dialogs <- ev
+		case "run_started":
+			starts <- ev
 		case "agent_event":
 			var item model.Event
 			if json.Unmarshal(ev.Item, &item) == nil && item.Type == "user_entry" {
@@ -1061,6 +1120,107 @@ func TestPiSidecarNavigateTreeEditAndResend(t *testing.T) {
 		return res.State.SessionID
 	}
 
+	params := map[string]any{"clientKey": "slash-probe", "workspace": ws}
+	var state model.State
+	if err := client.Request(ctx, "getState", params, &state); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"choose-probe", "duplicate-probe:1", "duplicate-probe:2"} {
+		if !slices.ContainsFunc(state.Commands, func(command model.Command) bool { return command.Name == name }) {
+			t.Fatalf("session command catalog omitted %s", name)
+		}
+	}
+	var slash struct{ Action string }
+	params["text"] = "/missing-probe"
+	if err := client.Request(ctx, "runSlash", params, &slash); err != nil || slash.Action != "unknown" {
+		t.Fatalf("unknown slash command: %+v, %v", slash, err)
+	}
+	var thinkingState model.State
+	if err := client.Request(ctx, "setModel", map[string]any{
+		"clientKey": "slash-probe", "workspace": ws, "model": "offline-test/model-b", "persist": false,
+	}, &thinkingState); err != nil || len(thinkingState.AvailableEfforts) < 2 {
+		t.Fatalf("reasoning model setup: %+v, %v", thinkingState, err)
+	}
+	params["text"] = "/thinking MAX"
+	var slashResult struct {
+		State model.State `json:"state"`
+	}
+	if err := client.Request(ctx, "runSlash", params, &slashResult); err != nil || slashResult.State.Effort != "max" {
+		t.Fatalf("case-insensitive thinking command failed: %+v, %v", thinkingState, err)
+	}
+	params["text"] = "/thinking medium"
+	unsupportedErr := client.Request(ctx, "runSlash", params, &slashResult)
+	if unsupportedErr == nil || !strings.Contains(unsupportedErr.Error(), "可用档位") {
+		t.Fatalf("unsupported thinking level was accepted: %+v, %v", slashResult.State, unsupportedErr)
+	}
+	if slashResult.State.Effort != "max" {
+		t.Fatalf("unsupported thinking level changed the current level: %+v", slashResult.State)
+	}
+	params["text"] = "/choose-probe"
+	slashDone := make(chan error, 1)
+	go func() { slashDone <- client.Request(ctx, "runSlash", params, &slash) }()
+	select {
+	case event := <-dialogs:
+		var request model.ExtensionUIRequest
+		if err := json.Unmarshal(event.Request, &request); err != nil {
+			t.Fatal(err)
+		}
+		if err := client.Request(ctx, "respondExtensionUI", map[string]any{"id": request.ID, "confirmed": true}, nil); err != nil {
+			t.Fatal(err)
+		}
+	case err := <-slashDone:
+		t.Fatalf("extension command returned before its dialog was answered: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := <-slashDone; err != nil || slash.Action != "handled" {
+		t.Fatalf("local extension completion: %+v, %v", slash, err)
+	}
+	if len(starts) != 0 || len(stubBodies) != 0 {
+		t.Fatal("an unknown command or UI-only extension started a model request")
+	}
+
+	t.Run("input handled by an extension releases the composer", func(t *testing.T) {
+		queue := make(chan func(), 16)
+		d := newDesktop(func(fn func()) { queue <- fn })
+		t.Cleanup(func() { d.closed.Store(true) })
+		d.client = client
+		v := d.current()
+		v.Workspace = ws
+		v.Draft = "intercept this prompt"
+		d.submit()
+		for v.AwaitingRun {
+			select {
+			case fn := <-queue:
+				fn()
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		}
+		if v.Busy || v.Error != "" || len(v.Items) != 0 || v.Draft != "" || len(starts) != 0 || len(stubBodies) != 0 {
+			t.Fatalf("handled input did not leave the composer ready: busy=%v error=%q items=%d draft=%q", v.Busy, v.Error, len(v.Items), v.Draft)
+		}
+	})
+
+	t.Run("deep session tree", func(t *testing.T) {
+		var tree struct {
+			Nodes  []sessionTreeNode
+			LeafID string
+		}
+		params := map[string]any{"clientKey": "deep-tree", "workspace": ws, "sessionId": deepSession}
+		if err := client.Request(ctx, "getSessionTree", params, &tree); err != nil {
+			t.Fatalf("getSessionTree: %v", err)
+		}
+		if len(tree.Nodes) != depth || tree.LeafID != fmt.Sprintf("m%d", depth) {
+			t.Fatalf("deep tree lost history or showed hidden metadata: %d nodes, leaf %q", len(tree.Nodes), tree.LeafID)
+		}
+		for i, node := range tree.Nodes {
+			if !node.Active || node.ID != fmt.Sprintf("m%d", i+1) || node.Depth != 0 {
+				t.Fatalf("incorrect position on the active path at index %d: %+v", i, node)
+			}
+		}
+	})
+
 	firstID, _ := sendAndWait("live-tree", "", "turn one anchor", nil)
 	oldID, _ := sendAndWait("live-tree", "", "turn two stale prompt", nil)
 	if err := client.Request(ctx, "navigateTree", map[string]any{
@@ -1069,12 +1229,56 @@ func TestPiSidecarNavigateTreeEditAndResend(t *testing.T) {
 		t.Fatal("an unknown entry must not rewind to the requested position")
 	}
 	sid := navigate("live-tree", "", oldID)
+	var changedState model.State
+	if err := client.Request(ctx, "setModel", map[string]any{
+		"clientKey": "live-tree", "workspace": ws, "sessionId": sid, "model": "offline-test/model-b", "persist": false,
+	}, &changedState); err != nil || changedState.Model != "offline-test/model-b" {
+		t.Fatalf("model change before tree traversal: %+v, %v", changedState, err)
+	}
 	newID, body := sendAndWait("live-tree", sid, "turn two edited prompt", nil)
 	if firstID == newID || oldID == newID || !strings.Contains(body, "turn one anchor") || !strings.Contains(body, "turn two edited prompt") {
 		t.Fatalf("edit resend failed to preserve the preceding turn and create a new entry: %s", body)
 	}
 	if strings.Contains(body, "turn two stale prompt") || strings.Contains(body, "stub reply #2") {
 		t.Fatalf("edit resend kept the replaced turn: %s", body)
+	}
+	var tree struct {
+		Nodes  []sessionTreeNode
+		LeafID string
+	}
+	treeParams := map[string]any{"clientKey": "live-tree", "workspace": ws, "sessionId": sid}
+	if err := client.Request(ctx, "getSessionTree", treeParams, &tree); err != nil || tree.LeafID == "" {
+		t.Fatalf("getSessionTree: %+v, %v", tree, err)
+	}
+	for _, id := range []string{firstID, oldID, newID} {
+		if !slices.ContainsFunc(tree.Nodes, func(node sessionTreeNode) bool { return node.ID == id }) {
+			t.Fatalf("tree lost branch node %q", id)
+		}
+	}
+	for _, id := range []string{oldID, newID} {
+		matches := 0
+		for _, node := range tree.Nodes {
+			if node.ID == id {
+				matches++
+				if node.Role != "user" || node.Depth < 1 || node.Active != (id == newID) {
+					t.Fatalf("branch presentation for %q: %+v", id, node)
+				}
+			}
+		}
+		if matches != 1 {
+			t.Fatalf("tree shows branch %q %d times", id, matches)
+		}
+	}
+	treeParams["entryId"] = oldID
+	var switched struct {
+		EditorText string
+		Detail     model.Detail
+	}
+	if err := client.Request(ctx, "switchTree", treeParams, &switched); err != nil {
+		t.Fatal(err)
+	}
+	if switched.EditorText != "turn two stale prompt" || switched.Detail.Summary.ID != sid || len(stubBodies) != 0 {
+		t.Fatalf("switchTree did not navigate locally: %+v", switched)
 	}
 
 	historyImage := func(clientKey, sessionID string) model.Attachment {

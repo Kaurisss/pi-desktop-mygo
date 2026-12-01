@@ -22,7 +22,6 @@ func (d *desktop) initialize() {
 		Capabilities      []string        `json:"capabilities"`
 		Sessions          []model.Session `json:"sessions"`
 		Models            []model.Model   `json:"models"`
-		Commands          []model.Command `json:"commands"`
 		PiConfig          model.PiConfig  `json:"piConfig"`
 		State             model.State     `json:"state"`
 	}
@@ -42,7 +41,7 @@ func (d *desktop) initialize() {
 		if message, tone := protocolProblem(version, result.MinClientProtocol); message != "" {
 			d.toast(tr("协议版本不匹配"), message, tone)
 		}
-		d.sessions, d.models, d.commands = result.Sessions, result.Models, result.Commands
+		d.sessions, d.models = result.Sessions, result.Models
 		if result.PiConfig.AgentDir != "" || len(result.PiConfig.Providers) > 0 {
 			d.piConfig = result.PiConfig
 		}
@@ -173,13 +172,20 @@ func (d *desktop) refreshServerQueue(v *conversation) {
 		}
 	})
 }
-func (d *desktop) enqueuePrompt(v *conversation, text, mode string, attachments []model.Attachment) {
-	d.request(v, "enqueuePrompt", map[string]any{"text": text, "mode": mode, "attachments": attachments}, nil, func(err error) {
+func (d *desktop) enqueuePrompt(v *conversation, text, mode string, attachments []model.Attachment, literal bool) {
+	params := map[string]any{"text": text, "mode": mode, "attachments": attachments}
+	if literal {
+		params["literal"] = true
+	}
+	d.request(v, "enqueuePrompt", params, nil, func(err error) {
 		if err != nil {
 			d.error(v, err)
-			if v.Draft == "" {
+			if v.Draft == "" && len(v.Attachments) == 0 {
 				v.Draft = text
 				v.Attachments = attachments
+				if literal {
+					v.UnknownCommand = text
+				}
 			}
 			return
 		}
@@ -259,13 +265,7 @@ func (d *desktop) submitEditPrompt(v *conversation) {
 		return
 	}
 	editingID := v.EditingItemID
-	var entryID string
-	for _, item := range v.Items {
-		if item.ID == editingID && item.Kind == "user" {
-			entryID = item.EntryID
-			break
-		}
-	}
+	entryID := v.EditingEntryID
 	if entryID == "" {
 		v.Error = tr("当前消息暂不支持上下文回退")
 		return
@@ -334,8 +334,7 @@ func (d *desktop) refreshState(v *conversation) {
 	})
 }
 
-func (d *desktop) changeState(method string, params map[string]any) {
-	v := d.current()
+func (d *desktop) changeStateFor(v *conversation, method string, params map[string]any) {
 	v.stateVersion++
 	version := v.stateVersion
 	var state model.State
@@ -368,6 +367,7 @@ func (d *desktop) activate(key string) {
 	d.fileQuery = ""
 	d.completion = nil
 	d.completionKey = ""
+	v.resetCommandState()
 	d.focusPrompt = true
 }
 
@@ -401,39 +401,6 @@ func (d *desktop) newSession(root string) {
 		d.trackWorkspace(root)
 		d.refresh(v, true)
 		d.refreshSessions(v)
-	})
-}
-
-func (d *desktop) resumeSession(v *conversation, id string, navigation uint64) {
-	open := func(sessions []model.Session) bool {
-		for _, session := range sessions {
-			if session.ID == id {
-				d.openSession(session)
-				return true
-			}
-		}
-		return false
-	}
-	if open(d.sessions) {
-		return
-	}
-	d.sessionVersion++
-	version := d.sessionVersion
-	var sessions []model.Session
-	d.request(v, "listSessions", nil, &sessions, func(err error) {
-		if navigation != d.navigationVersion || d.active != v.Key {
-			return
-		}
-		if err != nil {
-			d.error(v, err)
-			return
-		}
-		if version == d.sessionVersion {
-			d.sessions = sessions
-		}
-		if !open(sessions) {
-			d.error(v, fmt.Errorf("无法找到会话：%s", id))
-		}
 	})
 }
 

@@ -119,8 +119,10 @@ export interface SessionState {
 	model: string;
 	provider: string;
 	activeModel: string;
+	defaultEffort: string;
 	effort: string;
 	availableEfforts: string[];
+	commands: CommandInfo[];
 	steeringMode: string;
 	followUpMode: string;
 	autoCompaction: boolean;
@@ -191,7 +193,6 @@ export interface PiConfig {
 	agentDir: string;
 	defaultProvider: string;
 	defaultModel: string;
-	defaultThinkingLevel: string;
 	autoCompaction: boolean;
 	steeringMode: string;
 	followUpMode: string;

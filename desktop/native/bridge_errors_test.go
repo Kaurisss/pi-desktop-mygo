@@ -53,8 +53,8 @@ func TestGlobalFatalBridgeErrorReportsOnceAndPreservesViewErrors(t *testing.T) {
 		t.Fatal("send on a failed connection discarded input or started a run")
 	}
 	v.Draft = ""
-	r.d.slash("/continue", v)
-	if v.Busy || v.Draft != "/continue" {
+	r.d.slash("/compact", v)
+	if v.Busy || v.Draft != "/compact" {
 		t.Fatal("failed connection discarded a remote command")
 	}
 }

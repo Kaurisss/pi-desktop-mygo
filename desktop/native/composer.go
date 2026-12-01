@@ -23,10 +23,6 @@ type completionState struct {
 
 var mentionPattern = regexp.MustCompile(`(?:^|\s)@([^\s@]*)$`)
 
-var effortOptions = []struct{ Value, Label string }{
-	{"off", "关闭"}, {"minimal", "极低"}, {"low", "低"}, {"medium", "中"}, {"high", "高"}, {"xhigh", "极高"},
-}
-
 func pathScore(path, query string) int {
 	p, q := strings.ToLower(path), strings.ToLower(query)
 	if q == "" {
@@ -106,13 +102,13 @@ func (d *desktop) suggestions(v *conversation, caret int) *completionState {
 					}
 					items = append(items, suggestion{m.ID, detail, "value"})
 				}
-			case "/effort":
-				for _, e := range effortOptions {
-					items = append(items, suggestion{e.Value, tr("思考强度"), "value"})
+			case "/effort", "/thinking":
+				opts, ok := resolveEffortOptions(v.State.AvailableEfforts)
+				if !ok {
+					opts = defaultEffortOptions
 				}
-			case "/resume":
-				for _, s := range d.sessions[:min(30, len(d.sessions))] {
-					items = append(items, suggestion{s.ID, s.Title, "value"})
+				for _, e := range opts {
+					items = append(items, suggestion{e.Value, tr("思考强度"), "value"})
 				}
 			case "/skill":
 				for _, s := range d.piConfig.Resources.Skills {
@@ -121,9 +117,10 @@ func (d *desktop) suggestions(v *conversation, caret int) *completionState {
 			}
 			items = filterSuggestions(items, tail)
 		} else {
-			for _, command := range d.commands {
-				if strings.HasPrefix(strings.ToLower(command.Name), verb) {
-					items = append(items, suggestion{command.Name, tr(command.Summary), "command"})
+			prefix := strings.TrimPrefix(verb, "/")
+			for _, command := range v.State.Commands {
+				if strings.HasPrefix(strings.ToLower(command.Name), prefix) {
+					items = append(items, suggestion{"/" + command.Name, tr(command.Summary), "command"})
 				}
 			}
 		}
@@ -154,7 +151,7 @@ func filterSuggestions(items []suggestion, query string) []suggestion {
 }
 func isSubmenu(verb string) bool {
 	switch verb {
-	case "/model", "/effort", "/permissions", "/resume", "/skill":
+	case "/model", "/effort", "/thinking", "/permissions", "/skill":
 		return true
 	}
 	return false
@@ -225,6 +222,21 @@ func (d *desktop) promptKey(v *conversation, k ui.TextKey) bool {
 			v.Draft = undo.before
 			k.SetText(undo.before)
 			d.setCaret(undo.caret)
+			return true
+		}
+	}
+	if k.Mods == ui.Shift && k.Key == ui.KeyTab {
+		options, supported := resolveEffortOptions(v.State.AvailableEfforts)
+		if supported {
+			index := 0
+			for i, option := range options {
+				if option.Value == v.State.Effort {
+					index = i
+					break
+				}
+			}
+			v.State.Effort = options[(index+1)%len(options)].Value
+			d.changeStateFor(v, "setThinkingLevel", map[string]any{"level": v.State.Effort})
 			return true
 		}
 	}
@@ -327,6 +339,14 @@ func (d *desktop) composer(c *ui.Context, p palette, home bool) {
 				ui.Text(c, localizeNotice(notice)).Grow(1).FontSize(p.font(fontSmall)).MaxHeight(100).Selectable()
 				if !d.bridgeFailed && iconButton(c, p, "X", tr("关闭提示")).Size(22, 22).Clicked() {
 					v.Error = ""
+				}
+			})
+		}
+		if v.UnknownCommand != "" && strings.TrimSpace(v.Draft) == v.UnknownCommand {
+			ui.Row(c).Padding(8, 10, 8, 12).Radius(10).Border(1, p.BorderSubtle).Background(p.Subtle).Gap(8).Children(func() {
+				ui.Text(c, trf("未找到命令 %s", strings.Fields(v.UnknownCommand)[0])).Grow(1).FontSize(p.font(fontSmall)).TextColor(p.Text2)
+				if button(c, p, tr("按文字发送"), "", false).Height(28).Disabled(v.Uploading || v.Loading || v.EditingSubmitting).Clicked() {
+					d.submitDraft(true)
 				}
 			})
 		}
@@ -682,40 +702,57 @@ func shortModel(id string) string {
 	return id
 }
 
+type modelAccordionState struct {
+	EffortH float32
+	Preview effortLivePreview
+}
+
+var modelAccordionMotion = ui.Animation{
+	Duration: 260 * time.Millisecond,
+	Ease:     ui.CubicBezier(0.22, 1, 0.36, 1),
+}
+
 func (d *desktop) modelMenu(c *ui.Context, p palette, home bool) {
 	v := d.current()
 	isSideChat := v.isSideChat()
 	openPtr := &d.modelOpen
+	listOpenPtr := &d.modelListOpen
 	if isSideChat {
 		openPtr = &v.SideModelOpen
+		listOpenPtr = &v.SideModelListOpen
 	}
 	label := shortModel(v.State.Model)
-	supports := false
+	modelSupports := false
 	for _, m := range d.models {
 		if m.ID == v.State.Model {
 			if m.Name != "" {
 				label = m.Name
 			}
-			supports = m.SupportsEffort
+			modelSupports = m.SupportsEffort
 		}
 	}
 	if label == "" {
 		label = tr("配置模型")
 	}
+	availableEfforts := v.State.AvailableEfforts
+	if len(availableEfforts) == 0 && modelSupports {
+		availableEfforts = make([]string, len(defaultEffortOptions))
+		for i, opt := range defaultEffortOptions {
+			availableEfforts[i] = opt.Value
+		}
+	}
+	_, supports := resolveEffortOptions(availableEfforts)
+
+	chipEffortLabel := tr("关")
+	if v.State.Effort != "" && v.State.Effort != "off" {
+		chipEffortLabel = effortLabel(v.State.Effort)
+	}
+
 	var chip ui.Element
 	if isSideChat {
 		tip := label
 		if supports {
-			effortLabel := tr("关")
-			if v.State.Effort != "" && v.State.Effort != "off" {
-				for _, effort := range effortOptions {
-					if effort.Value == v.State.Effort {
-						effortLabel = tr(effort.Label)
-						break
-					}
-				}
-			}
-			tip += " · " + effortLabel
+			tip += " · " + chipEffortLabel
 		}
 		chip = ui.ButtonBase(c).Label(tr("切换模型")).Tooltip(tip).Size(30, 30).Center().Radius(8).Shrink(0).Transition(fastMotion)
 		if chip.Hovered() || *openPtr {
@@ -741,16 +778,9 @@ func (d *desktop) modelMenu(c *ui.Context, p palette, home bool) {
 			textWidth, _ := c.MeasureText(0, ui.Span{Text: label, Font: monoFont, Size: p.font(fontCaption), Weight: 500})
 			ui.Text(c, label).SingleLine().Width(min(175, textWidth+2)).Shrink(1).Font(monoFont).FontSize(p.font(fontCaption)).TextColor(labelColor).Tooltip(label)
 			if supports {
-				effortLabel := tr("关")
 				effortColor := p.Text4
 				if v.State.Effort != "" && v.State.Effort != "off" {
-					for _, effort := range effortOptions {
-						if effort.Value == v.State.Effort {
-							effortLabel = tr(effort.Label)
-							effortColor = p.AccentText
-							break
-						}
-					}
+					effortColor = p.AccentText
 				}
 				// Reserve a fixed slot width sized for the widest effort label ("· 极高" / "· XHigh")
 				// so switching thinking levels never causes the button to jump horizontally.
@@ -758,7 +788,7 @@ func (d *desktop) modelMenu(c *ui.Context, p palette, home bool) {
 				if p.Scale > 0 {
 					slotW *= p.Scale
 				}
-				ui.Text(c, "· "+effortLabel).NoWrap().Shrink(0).Width(slotW).TextAlign(ui.Start).
+				ui.Text(c, "· "+chipEffortLabel).NoWrap().Shrink(0).Width(slotW).TextAlign(ui.Start).
 					Font(monoFont).FontSize(p.font(fontCaption)).FontWeight(600).TextColor(effortColor)
 			}
 			if svg := icons["ChevronDown"]; svg != nil {
@@ -773,116 +803,258 @@ func (d *desktop) modelMenu(c *ui.Context, p palette, home bool) {
 	}
 	if chip.Clicked() {
 		*openPtr = !*openPtr
+		*listOpenPtr = false
+		d.modelQuery = ""
 	}
-	popupW := float32(390)
+	popupW := float32(316)
 	if isSideChat {
-		popupW = 340
+		popupW = 300
 	}
 	ui.PopoverBase(c, chip, openPtr, func(panel ui.Element) {
-		available := composerPopover(c, panel, chip, popupW, home)
-		popoverMaterial(panel.Key("model-popup-"+v.Key).Padding(8), p)
+		available := composerPopoverUp(c, panel, chip, popupW)
+		popoverMaterial(panel.Key("model-popup-"+v.Key).Padding(10, 0, 12, 0), p).Radius(14)
 		panel.FocusGroup(ui.Vertical)
-		ui.Row(c).FillWidth().Padding(4, 6, 8, 6).Gap(8).Children(func() {
-			ui.Row(c).Grow(1).Height(30).Padding(0, 8).Gap(6).Radius(7).Background(p.Active).Children(func() {
-				icon(c, "Search", 12, p.Text3)
-				ui.TextInput(c, &d.modelQuery).Label(tr("搜索模型")).Placeholder(tr("搜索模型或 Provider…")).Grow(1).Basis(0).MinWidth(0).Height(28).Padding(0).
-					Background(ui.Transparent).Border(0, ui.Transparent).FontSize(p.font(fontSmall))
-			})
+
+		acc := ui.Local(panel, "model-accordion", func() modelAccordionState {
+			return modelAccordionState{EffortH: 64 * max(1, p.Scale)}
 		})
-		query := strings.ToLower(strings.TrimSpace(d.modelQuery))
-		hasAvailable := false
-		for _, m := range d.models {
-			if m.Available {
-				hasAvailable = true
-				break
-			}
+
+		expandTarget := float32(0)
+		if *listOpenPtr {
+			expandTarget = 1
 		}
-		filtered := make([]model.Model, 0, min(len(d.models), 64))
-		totalMatches := 0
-		for _, m := range d.models {
-			if query == "" {
-				if hasAvailable && !m.Available {
-					continue
-				}
-				if !hasAvailable && totalMatches >= 40 {
-					continue
-				}
-			} else {
-				hay := strings.ToLower(m.ID + " " + m.Name + " " + m.Provider)
-				if !strings.Contains(hay, query) {
-					continue
-				}
-			}
-			totalMatches++
-			if len(filtered) < 60 {
-				filtered = append(filtered, m)
-			}
+		expand := panel.AnimateTo("model-list-accordion", expandTarget, modelAccordionMotion)
+
+		displayEffort := v.State.Effort
+		if acc.Preview.Active && acc.Preview.Value != "" {
+			displayEffort = acc.Preview.Value
 		}
-		if len(filtered) == 0 {
-			muted(c, p, tr("没有匹配的模型，请先在 Provider 鉴权中配置 API Key 或 OAuth。")).Padding(8, 10).FontSize(p.font(fontCaption))
-		} else {
-			ui.Scroll(c).FillWidth().Height(min(260, float32(len(filtered))*54, available-260*p.Scale)).MinHeight(54).Children(func() {
-				for _, m := range filtered {
-					name := m.Name
-					if name == "" {
-						name = shortModel(m.ID)
-					}
-					selected := m.ID == v.State.Model
-					row := ui.ButtonBase(c).Label(tr("切换至 ")+m.ID).FillWidth().Height(52).Padding(8, 10).Gap(10).Justify(ui.Start).Radius(7).
-						Role(ui.RoleRadio).Checked(selected).Disabled(!m.Available).Transition(fastMotion)
-					if row.Hovered() || row.FocusVisible() {
-						row.Background(p.Hover)
-					}
-					row.Children(func() {
-						ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
-							ui.Text(c, name).SingleLine().FontSize(p.font(fontBody)).FontWeight(550).TextColor(p.Text)
-							detail := m.Provider
-							detail += " · " + capabilityLabel(m.InputCapabilities)
-							if !m.Available {
-								detail += tr(" · 未配置鉴权")
+		effortSub := tr("不可用")
+		if supports {
+			effortSub = effortLabel(displayEffort)
+		}
+
+		// Top centered ghost button showing the active model name on line 1 and current thinking effort on line 2.
+		ui.Row(c).FillWidth().Justify(ui.Center).Padding(0, 14, 4, 14).Children(func() {
+			toggleLabel := tr("展开模型列表")
+			if *listOpenPtr {
+				toggleLabel = tr("收起模型列表")
+			}
+			modelBtn := ui.ButtonBase(c.Key("model-header-toggle")).
+				Label(toggleLabel).
+				Tooltip(label).
+				Padding(5, 12).
+				Radius(8).
+				MaxWidth(popupW - 28).
+				Transition(fastMotion)
+			if modelBtn.Hovered() || modelBtn.FocusVisible() {
+				modelBtn.Background(p.Hover)
+			} else if *listOpenPtr {
+				modelBtn.Background(p.Hover.Alpha(0.65))
+			}
+			modelBtn.Children(func() {
+				ui.Column(c).AlignItems(ui.Center).Gap(1).Children(func() {
+					ui.Row(c).Justify(ui.Center).AlignItems(ui.Center).Gap(5).Children(func() {
+						ui.Text(c, label).SingleLine().Shrink(1).
+							FontSize(p.font(fontBody)).FontWeight(550).TextColor(p.Text)
+						if svg := icons["ChevronUp"]; svg != nil {
+							chev := ui.Icon(c, svg).FontSize(12).TextColor(p.Text3).Shrink(0)
+							rot := float32(0)
+							if *listOpenPtr {
+								rot = 180
 							}
-							muted(c, p, detail).SingleLine().FontSize(p.font(fontCaption))
-						})
-						if selected {
-							icon(c, "Check", 16, p.Accent)
+							chev.AnimatePose(ui.Pose{Rotate: rot}, ui.Snappy)
 						}
 					})
-					if row.Clicked() {
-						*openPtr = false
-						params := map[string]any{"model": m.ID}
-						if isSideChat {
-							params["persist"] = false
-						}
-						d.changeState("setModel", params)
+					ui.Text(c, effortSub).NoWrap().
+						FontSize(p.font(fontCaption)).FontWeight(500).TextColor(p.Text3)
+				})
+			})
+			if modelBtn.Clicked() {
+				*listOpenPtr = !*listOpenPtr
+				if !*listOpenPtr {
+					d.modelQuery = ""
+				}
+			}
+		})
+
+		// Accordion section 1: Model list (expands smoothly upward when header button is clicked).
+		if expand > 0.005 {
+			query := strings.ToLower(strings.TrimSpace(d.modelQuery))
+			hasAvailable := false
+			for _, m := range d.models {
+				if m.Available {
+					hasAvailable = true
+					break
+				}
+			}
+			filtered := make([]model.Model, 0, min(len(d.models), 64))
+			totalMatches := 0
+			for _, m := range d.models {
+				if query == "" {
+					if hasAvailable && !m.Available {
+						continue
+					}
+					if !hasAvailable && totalMatches >= 40 {
+						continue
+					}
+				} else {
+					hay := strings.ToLower(m.ID + " " + m.Name + " " + m.Provider)
+					if !strings.Contains(hay, query) {
+						continue
 					}
 				}
-			})
-			if totalMatches > len(filtered) {
-				muted(c, p, fmt.Sprintf(tr("显示前 %d / %d 个匹配模型，可输入关键字缩小范围"), len(filtered), totalMatches)).Padding(4, 10).FontSize(p.font(fontMicro))
+				totalMatches++
+				if len(filtered) < 60 {
+					filtered = append(filtered, m)
+				}
 			}
-			ui.Column(c).FillWidth().Padding(12, 10, 8, 10).Margin(6, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(p.BorderSubtle).Children(func() {
-				effortSlider(c, p, v.State.Effort, supports, func(value string) {
-					params := map[string]any{"level": value}
-					if isSideChat {
-						params["persist"] = false
+
+			scale := max(float32(1), p.Scale)
+			maxBody := max(140, min(330, available-84*scale))
+			searchH := float32(38)
+			manageH := float32(40)
+			hintH := float32(0)
+			if totalMatches > len(filtered) {
+				hintH = 20 * scale
+			}
+			var scrollH float32
+			if len(filtered) == 0 {
+				scrollH = 52 * scale
+			} else {
+				scrollH = max(50, min(float32(len(filtered))*50, maxBody-searchH-manageH-hintH-8))
+			}
+			fullListH := min(maxBody, 8+searchH+scrollH+hintH+manageH)
+
+			listWrap := ui.Column(c.Key("model-list-drawer")).FillWidth().Clip()
+			if expand < 0.995 {
+				listWrap.Height(fullListH * expand).Opacity(min(1, expand*1.35))
+			} else {
+				listWrap.Height(fullListH)
+			}
+			listWrap.Children(func() {
+				ui.Column(c).FillWidth().Height(fullListH).Padding(8, 0, 0, 0).Children(func() {
+					ui.Row(c).FillWidth().Padding(0, 14, 8, 14).Children(func() {
+						ui.Row(c).Grow(1).Height(30).Padding(0, 8).Gap(6).Radius(7).Background(p.Active).Children(func() {
+							icon(c, "Search", 12, p.Text3)
+							ui.TextInput(c, &d.modelQuery).Label(tr("搜索模型")).Placeholder(tr("搜索模型或 Provider…")).Grow(1).Basis(0).MinWidth(0).Height(28).Padding(0).
+								Background(ui.Transparent).Border(0, ui.Transparent).FontSize(p.font(fontSmall))
+						})
+					})
+					if len(filtered) == 0 {
+						muted(c, p, tr("没有匹配的模型，请先在 Provider 鉴权中配置 API Key 或 OAuth。")).Padding(6, 14).FontSize(p.font(fontCaption))
+					} else {
+						// ui.Scroll spans the full popover width so the scrollbar mounts flush to the popover edge.
+						ui.Scroll(c).FillWidth().Height(scrollH).Padding(0, 12).Children(func() {
+							for _, m := range filtered {
+								name := m.Name
+								if name == "" {
+									name = shortModel(m.ID)
+								}
+								selected := m.ID == v.State.Model
+								row := ui.ButtonBase(c).Label(tr("切换至 ")+m.ID).FillWidth().Height(50).Padding(6, 8).Gap(8).Justify(ui.Start).Radius(7).
+									Role(ui.RoleRadio).Checked(selected).Disabled(!m.Available).Transition(fastMotion)
+								if row.Hovered() || row.FocusVisible() {
+									row.Background(p.Hover)
+								}
+								row.Children(func() {
+									ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
+										ui.Text(c, name).SingleLine().FontSize(p.font(fontBody)).FontWeight(550).TextColor(p.Text)
+										detail := m.Provider
+										detail += " · " + capabilityLabel(m.InputCapabilities)
+										if !m.Available {
+											detail += tr(" · 未配置鉴权")
+										}
+										muted(c, p, detail).SingleLine().FontSize(p.font(fontCaption))
+									})
+									if selected {
+										icon(c, "Check", 15, p.Accent)
+									}
+								})
+								if row.Clicked() {
+									*listOpenPtr = false
+									d.modelQuery = ""
+									params := map[string]any{"model": m.ID}
+									if isSideChat {
+										params["persist"] = false
+									}
+									d.changeStateFor(v, "setModel", params)
+								}
+							}
+						})
+						if totalMatches > len(filtered) {
+							muted(c, p, fmt.Sprintf(tr("显示前 %d / %d 个匹配模型，可输入关键字缩小范围"), len(filtered), totalMatches)).Padding(4, 14).FontSize(p.font(fontMicro))
+						}
 					}
-					d.changeState("setThinkingLevel", params)
+					ui.Row(c).FillWidth().Padding(6, 14, 0, 14).Children(func() {
+						manage := ui.ButtonBase(c).Label(tr("配置 Provider 鉴权与模型")).FillWidth().Height(34).Padding(0, 8).Gap(8).Radius(7).Justify(ui.Start).Transition(fastMotion)
+						if manage.Hovered() || manage.FocusVisible() {
+							manage.Background(p.Hover)
+						}
+						manage.Children(func() {
+							icon(c, "Settings2", 14, p.Text3)
+							ui.Text(c, tr("配置 Provider 鉴权与模型")).FontSize(p.font(fontSmall)).TextColor(p.Text2)
+						})
+						if manage.Clicked() {
+							*openPtr = false
+							*listOpenPtr = false
+							d.modelQuery = ""
+							d.openSettings("providers")
+						}
+					})
 				})
 			})
 		}
-		manage := ui.ButtonBase(c).Label(tr("配置 Provider 鉴权与模型")).FillWidth().Height(36).Padding(0, 10).Gap(9).Radius(7).Justify(ui.Start).Margin(2, 0, 0, 0)
-		if manage.Hovered() {
-			manage.Background(p.Hover)
-		}
-		manage.Children(func() {
-			icon(c, "Settings2", 14, p.Text3)
-			ui.Text(c, tr("配置 Provider 鉴权与模型")).FontSize(p.font(fontBody)).TextColor(p.Text2)
-		})
-		if manage.Clicked() {
-			*openPtr = false
-			d.openSettings("providers")
+
+		// Accordion section 2: Effort slider (shown when folded, smoothly collapses as model list expands).
+		effortReveal := 1 - expand
+		if effortReveal > 0.005 {
+			effortWrap := ui.Column(c.Key("model-effort-drawer")).FillWidth().Clip()
+			if expand > 0.005 {
+				effortWrap.Height(acc.EffortH * effortReveal).Opacity(max(0, 1-expand*1.45))
+			}
+			effortWrap.Children(func() {
+				effortInner := ui.Column(c).FillWidth().Padding(4, 14, 2, 14)
+				effortInner.Children(func() {
+					effortSliderWithPreview(c, p, v.State.Effort, availableEfforts, &acc.Preview, func(value string) {
+						params := map[string]any{"level": value}
+						if isSideChat {
+							params["persist"] = false
+						}
+						d.changeStateFor(v, "setThinkingLevel", params)
+					})
+				})
+				if expand <= 0.005 {
+					if h := effortInner.Bounds().H; h > 36 {
+						acc.EffortH = h
+					}
+				}
+			})
 		}
 	})
+	if !*openPtr {
+		*listOpenPtr = false
+		d.modelQuery = ""
+	}
+}
+
+// composerPopoverUp prefers opening above and right-aligned with the anchor so
+// upward accordion expansion keeps the bottom-right corner pinned beside the send button
+// even when switching between short and long model names.
+func composerPopoverUp(c *ui.Context, panel, anchor ui.Element, width float32) float32 {
+	w, h := c.Size()
+	r := anchor.Bounds()
+	above, below := max(0, r.Y-12), max(0, h-r.Y-r.H-12)
+	up := above >= 220 || above >= below
+	available := below
+	if up {
+		available = above
+		panel.AttachTo(anchor, ui.AnchorTopRight, ui.AnchorBottomRight)
+	} else {
+		panel.AttachTo(anchor, ui.AnchorBottomRight, ui.AnchorTopRight)
+	}
+	panel.Width(min(width, w-24)).MaxHeight(available).Margin(6, 0).Clip()
+	return available
 }
 
 // Attached popovers only flip sides; their content must fit the chosen side.
@@ -977,7 +1149,7 @@ func (d *desktop) permissionMenu(c *ui.Context, p palette, home bool) {
 				})
 				if compactBtn.Clicked() {
 					d.permissionOpen = false
-					d.changeState("compactSession", nil)
+					d.changeStateFor(v, "compactSession", nil)
 					d.toast(tr("上下文压缩"), tr("正在压缩当前会话上下文…"), "info")
 				}
 			})

@@ -155,15 +155,14 @@ type PiResources struct {
 }
 
 type PiConfig struct {
-	AgentDir             string             `json:"agentDir"`
-	DefaultProvider      string             `json:"defaultProvider"`
-	DefaultModel         string             `json:"defaultModel"`
-	DefaultThinkingLevel string             `json:"defaultThinkingLevel"`
-	AutoCompaction       bool               `json:"autoCompaction"`
-	SteeringMode         string             `json:"steeringMode"`
-	FollowUpMode         string             `json:"followUpMode"`
-	Providers            []ProviderAuthInfo `json:"providers"`
-	Resources            PiResources        `json:"resources"`
+	AgentDir        string             `json:"agentDir"`
+	DefaultProvider string             `json:"defaultProvider"`
+	DefaultModel    string             `json:"defaultModel"`
+	AutoCompaction  bool               `json:"autoCompaction"`
+	SteeringMode    string             `json:"steeringMode"`
+	FollowUpMode    string             `json:"followUpMode"`
+	Providers       []ProviderAuthInfo `json:"providers"`
+	Resources       PiResources        `json:"resources"`
 }
 
 type ExtensionUIOption struct {
@@ -200,7 +199,9 @@ type State struct {
 	Phase            string         `json:"phase"`
 	Model            string         `json:"model"`
 	Provider         string         `json:"provider,omitempty"`
+	DefaultEffort    string         `json:"defaultEffort,omitempty"`
 	Effort           string         `json:"effort"`
+	Commands         []Command      `json:"commands,omitempty"`
 	AvailableEfforts []string       `json:"availableEfforts,omitempty"`
 	SteeringMode     string         `json:"steeringMode,omitempty"`
 	FollowUpMode     string         `json:"followUpMode,omitempty"`
@@ -218,11 +219,11 @@ type State struct {
 	Breakdown        map[string]int `json:"contextBreakdown"`
 	Usage            *Usage         `json:"usage"`
 	Statistics       *Statistics    `json:"statistics"`
-	ActiveModel     string        `json:"activeModel"`
-	PendingSettings bool          `json:"pendingSettings"`
-	AlwaysAllow     []string      `json:"alwaysAllow"`
-	StatusItems     []StatusEntry `json:"statusItems,omitempty"`
-	Widgets         []WidgetEntry `json:"widgets,omitempty"`
+	ActiveModel      string         `json:"activeModel"`
+	PendingSettings  bool           `json:"pendingSettings"`
+	AlwaysAllow      []string       `json:"alwaysAllow"`
+	StatusItems      []StatusEntry  `json:"statusItems,omitempty"`
+	Widgets          []WidgetEntry  `json:"widgets,omitempty"`
 }
 
 type Command struct {
